@@ -45,6 +45,10 @@ namespace DynamicMaps.DynamicMarkers
 
         private Dictionary<ExfiltrationPoint, MapMarker> _extractMarkers = [];
 
+        // Tracks which extracts the status handler is currently subscribed to. Without it a map change
+        // (remove + add) silently dropped the subscription, because only OnShowInRaid subscribed.
+        private readonly HashSet<ExfiltrationPoint> _subscribed = [];
+
         public void OnShowInRaid(MapView map)
         {
             // get valid extracts only on first time that this is run in a raid
@@ -53,23 +57,33 @@ namespace DynamicMaps.DynamicMarkers
                 AddExtractMarkers(map);
             }
 
-            foreach (var extract in _extractMarkers.Keys)
+            foreach (var extract in _extractMarkers.Keys.ToList())
             {
-                // update color based on exfil status
+                if (extract is null)
+                {
+                    continue;
+                }
+
+                // update color based on exfil status, the status may have changed while the map was hidden
                 UpdateExtractStatus(extract, extract.Status);
 
                 // subscribe to status changes while map is shown
-                extract.OnStatusChanged += UpdateExtractStatus;
+                if (_subscribed.Add(extract))
+                {
+                    extract.OnStatusChanged += UpdateExtractStatus;
+                }
             }
         }
 
         public void OnHideInRaid(MapView map)
         {
             // unsubscribe from updates while map is hidden
-            foreach (var extract in _extractMarkers.Keys)
+            foreach (var extract in _subscribed)
             {
                 extract.OnStatusChanged -= UpdateExtractStatus;
             }
+
+            _subscribed.Clear();
         }
 
         public void OnRaidEnd(MapView map)
@@ -139,7 +153,8 @@ namespace DynamicMaps.DynamicMarkers
                 return;
             }
 
-            switch (extract.Status)
+            // use the status the event carried, not a fresh read of the property
+            switch (status)
             {
                 case EExfiltrationStatus.NotPresent:
                     marker.Color = Settings.ExtractClosedColor.Value;
@@ -171,6 +186,12 @@ namespace DynamicMaps.DynamicMarkers
             var marker = map.AddMapMarker(markerDef);
             _extractMarkers[extract] = marker;
 
+            // a marker re-added by OnMapChanged (remove + add) needs its status subscription back
+            if (_subscribed.Add(extract))
+            {
+                extract.OnStatusChanged += UpdateExtractStatus;
+            }
+
             UpdateExtractStatus(extract, extract.Status);
         }
 
@@ -181,7 +202,10 @@ namespace DynamicMaps.DynamicMarkers
                 return;
             }
 
-            extract.OnStatusChanged -= UpdateExtractStatus;
+            if (_subscribed.Remove(extract))
+            {
+                extract.OnStatusChanged -= UpdateExtractStatus;
+            }
 
             _extractMarkers[extract].ContainingMapView.RemoveMapMarker(_extractMarkers[extract]);
             _extractMarkers.Remove(extract);

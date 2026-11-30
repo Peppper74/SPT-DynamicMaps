@@ -28,8 +28,16 @@ namespace DynamicMaps.Patches
 
     internal class PlayerInventoryThrowItemPatch : ModulePatch
     {
-        internal static event Action<int, Item> OnThrowItem;
-        internal static Dictionary<int, Item> ThrownItems = [];
+        /// <summary>
+        /// Items the main player threw away, keyed by the item id string.
+        /// </summary>
+        /// <remarks>
+        /// The key used to be <c>item.Id.GetHashCode()</c> while everything on the loot side looked the
+        /// entry up with <c>LootItem.GetNetId()</c>. Whether those two agree is not documented anywhere
+        /// (GetNetId is a native method), so the thrown-backpack markers only worked by luck. The item id
+        /// string is available on both sides and cannot diverge.
+        /// </remarks>
+        internal static Dictionary<string, Item> ThrownItems = new(StringComparer.Ordinal);
 
         private bool _hasRegisteredEvents;
 
@@ -49,6 +57,11 @@ namespace DynamicMaps.Patches
         [PatchPostfix]
         public static void PatchPostfix(Player.PlayerInventoryController __instance, Item item)
         {
+            if (item == null)
+            {
+                return;
+            }
+
             // only look at main player's dropped items
             var player = __instance.Player;
             if (player == null || player != GameUtils.GetMainPlayer())
@@ -56,9 +69,16 @@ namespace DynamicMaps.Patches
                 return;
             }
 
-            var itemNetId = item.Id.GetHashCode();
-            ThrownItems[itemNetId] = item;
-            OnThrowItem?.Invoke(itemNetId, item);
+            ThrownItems[ItemKey(item)] = item;
+        }
+
+        /// <summary>
+        /// Identifies a thrown item on both sides of the patch: the throw itself only has the
+        /// <see cref="Item"/>, the loot side only a <see cref="LootItem"/>.
+        /// </summary>
+        internal static string ItemKey(Item item)
+        {
+            return item?.Id.ToString();
         }
 
         internal static void OnDestroyLoot(LootItem lootItem)
@@ -68,7 +88,7 @@ namespace DynamicMaps.Patches
                 return;
             }
 
-            ThrownItems.Remove(lootItem.GetNetId());
+            ThrownItems.Remove(ItemKey(lootItem.Item));
         }
 
         internal static void OnRaidEnd()

@@ -12,12 +12,17 @@ using EFT.Interactive;
 using EFT.UI.DragAndDrop;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes;
+using UnityEngine;
+using UnityEngine.UI;
 
 namespace DynamicMaps.DynamicMarkers
 {
     public class LootMarkerProvider : IDynamicMarkerProvider
     {
         private const string FallbackMarkerImage = "Markers/dot.png";
+
+        // The same template is re-added on every refresh, so warn once per template instead of every tick.
+        private static readonly HashSet<string> _noSpriteLogged = new();
 
         private MapView _lastMapView;
         private Dictionary<LootItem, MapMarker> _lootMarkers = [];
@@ -30,6 +35,11 @@ namespace DynamicMaps.DynamicMarkers
             // items disappear, without waiting for the map to be reopened
             LootItemInitPatch.OnRegisterLoot += OnRegisterLoot;
             GameWorldDestroyLootPatch.OnDestroyLoot += OnDestroyLoot;
+
+            // Markers are keyed by the LootItem they belong to, so markers left over from a previous
+            // view would make TryAddMarker skip that item and nothing would be drawn on the new view.
+            // QuestMarkerProvider clears on show for the same reason.
+            TryRemoveMarkers();
 
             AddWishlistedLootMarkers();
         }
@@ -167,6 +177,47 @@ namespace DynamicMaps.DynamicMarkers
 
             Plugin.Log.LogInfo($"DynamicMaps wishlist loot: index={indexSource}, wishlist={wishlistGroups.Count} [{FormatWishlistGroups(wishlistByGroup)}], raid matches={matchedTotal} [{FormatWishlistGroups(matchedByGroup)}], shown={shown}, onlyOther={Settings.ShowOnlyOtherWishListItemsInRaid.Value}, sample=[{string.Join(", ", sample)}]");
             Plugin.Log.LogInfo($"DynamicMaps wishlist loot shown: markers={_lootMarkers.Count}, details=[{string.Join("; ", shownDetails)}]");
+            LogMarkerVisibility();
+        }
+
+        // Answers "the marker exists but I cannot see it": counts markers that are actually live on the
+        // current view and names the ones that are not.
+        private void LogMarkerVisibility()
+        {
+            var active = 0;
+            var hidden = new List<string>();
+
+            foreach (var pair in _lootMarkers)
+            {
+                var marker = pair.Value;
+                if (marker == null)
+                {
+                    hidden.Add($"{pair.Key.TemplateId}=destroyed");
+                    continue;
+                }
+
+                if (marker.ContainingMapView == null)
+                {
+                    hidden.Add($"{pair.Key.TemplateId}=no-view");
+                    continue;
+                }
+
+                if (!marker.gameObject.activeInHierarchy)
+                {
+                    hidden.Add($"{pair.Key.TemplateId}=inactive");
+                    continue;
+                }
+
+                active++;
+            }
+
+            if (hidden.Count == 0)
+            {
+                Plugin.Log.LogInfo($"DynamicMaps wishlist loot visibility: active={active}/{_lootMarkers.Count}");
+                return;
+            }
+
+            Plugin.Log.LogWarning($"DynamicMaps wishlist loot visibility: active={active}/{_lootMarkers.Count}, not visible=[{string.Join("; ", hidden.Take(10))}]");
         }
 
         private static string FormatWishlistGroups(Dictionary<EWishlistGroup, int> counts)
@@ -203,11 +254,23 @@ namespace DynamicMaps.DynamicMarkers
             var staticIcons = EFTHardSettings.Instance.StaticIcons;
             var itemType = ItemViewFactory.GetItemType(Il2CppType.From(item.Item.GetType()));
             var itemSprite = staticIcons.ItemTypeSprites.GetValueOrDefault(itemType);
+
+            // Custom icons are white silhouettes so the marker colour tints them cleanly, exactly like the
+            // game's own type icons: white x LootItemColor = the configured colour, fully saturated.
+            Sprite customSprite = TextureUtils.TryGetOrLoadCachedSprite($"Markers/Custom/{item.TemplateId}.png");
+            customSprite ??= TextureUtils.TryGetOrLoadCachedSprite($"Markers/Custom/{itemType}.png");
+            customSprite ??= TextureUtils.TryGetOrLoadCachedSprite("Markers/Custom/wishlist.png");
+
+            itemSprite = customSprite ?? itemSprite;
+
             if (itemSprite == null)
             {
                 // Items the game has no icon for (typically container or corpse contents) used to get
                 // invisible markers, so fall back to the generic dot.
-                Plugin.Log.LogWarning($"DynamicMaps loot marker without a sprite: {item.TemplateId} ({itemType}), using the fallback dot");
+                if (_noSpriteLogged.Add(item.TemplateId.ToString()))
+                {
+                    Plugin.Log.LogWarning($"DynamicMaps loot marker without a sprite: {item.TemplateId} ({itemType}), using the fallback dot");
+                }
                 itemSprite = TextureUtils.GetOrLoadCachedSprite(FallbackMarkerImage);
             }
 
@@ -228,6 +291,21 @@ namespace DynamicMaps.DynamicMarkers
             };
             
             var marker = _lastMapView.AddMapMarker(markerDef);
+
+            if (customSprite != null)
+            {
+                // Loot is drawn a bit smaller than the rest so several stacks stay readable, and gets the
+                // same black outline the other custom markers have.
+                marker.Size = new Vector2(20f, 20f);
+
+                if (marker.Image.gameObject.GetComponent<Outline>() == null)
+                {
+                    var outline = marker.Image.gameObject.AddComponent<Outline>();
+                    outline.effectColor = Color.black;
+                    outline.effectDistance = new Vector2(1.2f, -1.2f);
+                }
+            }
+
             _lootMarkers[item] = marker;
         }
 
@@ -241,10 +319,18 @@ namespace DynamicMaps.DynamicMarkers
 
         private void TryRemoveMarker(LootItem item)
         {
-            if (!_lootMarkers.ContainsKey(item)) return;
-            
-            _lootMarkers[item].ContainingMapView.RemoveMapMarker(_lootMarkers[item]);
+            if (!_lootMarkers.TryGetValue(item, out var marker)) return;
+
+            // Drop the dictionary entry first: a marker whose view is already gone must not stay in
+            // _lootMarkers, otherwise it blocks TryAddMarker for that item on the next view.
             _lootMarkers.Remove(item);
+
+            if (marker == null) return;
+
+            var view = marker.ContainingMapView;
+            if (view == null) return;
+
+            view.RemoveMapMarker(marker);
         }
         
         public void OnShowOutOfRaid(MapView map)

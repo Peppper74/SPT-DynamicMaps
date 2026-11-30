@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -10,6 +10,7 @@ using EFT;
 using EFT.InventoryLogic;
 using EFT.Vehicle;
 using HarmonyLib;
+using UnityEngine;
 using UnityEngine.Profiling;
 
 namespace DynamicMaps.Utils
@@ -28,57 +29,121 @@ namespace DynamicMaps.Utils
         public static Profile PlayerProfile => _sessionProfileProperty.GetValue(Session) as Profile;
         //
 
-        private static HashSet<WildSpawnType> _trackedBosses = new HashSet<WildSpawnType>
+        /// <summary>
+        /// Roles that count as a boss. Matched by role name instead of a fixed enum list: the enum grows
+        /// with every game build (this build alone has bossZryachiy, peacefullZryachiyEvent,
+        /// ravangeZryachiyEvent, bossWedge, bossBullyBlackDiv ...), and a stale white-list silently renders
+        /// a boss as an ordinary scav - which is exactly how Zryachiy was reported.
+        /// </summary>
+        private static bool IsBossRole(WildSpawnType role)
         {
-            WildSpawnType.bossBoar,             // Kaban
-            WildSpawnType.bossBully,            // Reshala
-            WildSpawnType.bossGluhar,           // Glukhar
-            WildSpawnType.bossKilla,
-            WildSpawnType.bossKnight,
-            WildSpawnType.followerBigPipe,
-            WildSpawnType.followerBirdEye,
-            WildSpawnType.bossKolontay,
-            WildSpawnType.bossKojaniy,          // Shturman
-            WildSpawnType.bossSanitar,
-            WildSpawnType.bossTagilla,
-            WildSpawnType.bossPartisan,
-            WildSpawnType.bossZryachiy,
-            WildSpawnType.gifter,               // Santa
-            WildSpawnType.arenaFighterEvent,    // Blood Hounds
-            WildSpawnType.sectantPriest,        // Cultist Priest
-            WildSpawnType.bossTagillaAgro,      // Tagilla Labyrinth
-            WildSpawnType.bossKillaAgro,        // Killa Labyrinth
-            WildSpawnType.tagillaHelperAgro,    // Tagilla Helper Labyrinth
-            (WildSpawnType) 199,                // Legion
-            (WildSpawnType) 801,                // Punisher
-        };
+            var roleName = role.ToString();
+
+            // covers every 'boss*' role of this and of any future build
+            if (roleName.StartsWith("boss", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            // boss-tier roles whose name does not start with 'boss'
+            switch (role)
+            {
+                case WildSpawnType.peacefullZryachiyEvent:   // Zryachiy, Lighthouse (peaceful state)
+                case WildSpawnType.ravangeZryachiyEvent:     // Zryachiy, Lighthouse (revenge state)
+                case WildSpawnType.sectactPriestEvent:       // cultist priest, event
+                case WildSpawnType.sectantPriest:            // cultist priest
+                case WildSpawnType.sectantPredvestnik:       // cultist event bosses
+                case WildSpawnType.sectantPrizrak:
+                case WildSpawnType.sectantOni:
+                case WildSpawnType.followerBigPipe:          // Knight's escorts
+                case WildSpawnType.followerBirdEye:
+                case WildSpawnType.gifter:                   // Santa
+                case WildSpawnType.arenaFighterEvent:        // Blood Hounds
+                case WildSpawnType.tagillaHelperAgro:        // Tagilla's helper, Labyrinth
+                case WildSpawnType.spiritWinter:             // event bosses
+                case WildSpawnType.spiritSpring:
+                case WildSpawnType.infectedTagilla:
+                    return true;
+                default:
+                    return false;
+            }
+        }
 
         private static readonly Dictionary<string, string> MapLookUp = new()
         {
             { "factory4_day", "574eb85c245977648157eec3" },
             { "factory4_night", "574eb85c245977648157eec3" },
+            { "factory_event", "574eb85c245977648157eec3" },
             { "Woods", "5900b89686f7744e704a8747" },
             { "bigmap", "5798a2832459774b53341029" },
             { "Interchange", "5be4038986f774527d3fae60" },
             { "RezervBase", "6738034a9713b5f42b4a8b78" },
             { "Shoreline", "5a8036fb86f77407252ddc02" },
             { "laboratory", "6738034e9d22459ad7cd1b81" },
+            { "laboratory_dark", "6738034e9d22459ad7cd1b81" },
+            { "laboratory_event", "6738034e9d22459ad7cd1b81" },
             { "Lighthouse", "6738035350b24a4ae4a57997" },
             { "TarkovStreets", "673803448cb3819668d77b1b" },
             { "Sandbox", "6738033eb7305d3bdafe9518"},
             { "Sandbox_high", "6738033eb7305d3bdafe9518"},
+            { "Sandbox_start", "6738033eb7305d3bdafe9518"},
             { "Labyrinth", "68f1ad32317cc52f4c0b6fae" }
         };
         
+        // IsInRaid is asked every frame by the peek component, and the hideout check below marshals the
+        // player location string out of il2cpp (a managed allocation per call), so it is cached briefly.
+        private const float InRaidCacheSeconds = 0.25f;
+        private static float _inRaidCheckedAt = float.NegativeInfinity;
+        private static bool _inRaidCached;
+        private static int _inRaidWorldId;
+
         public static bool IsInRaid()
+        {
+            var gameWorldId = Singleton<GameWorld>.Instance?.GetInstanceID() ?? 0;
+
+            if (gameWorldId == _inRaidWorldId && Time.realtimeSinceStartup - _inRaidCheckedAt < InRaidCacheSeconds)
+            {
+                return _inRaidCached;
+            }
+
+            _inRaidCached = ComputeIsInRaid();
+            _inRaidCheckedAt = Time.realtimeSinceStartup;
+            _inRaidWorldId = gameWorldId;
+
+            return _inRaidCached;
+        }
+
+        private static bool ComputeIsInRaid()
         {
             var game = Singleton<AbstractGame>.Instance;
             var botGame = Singleton<IBotGame>.Instance;
 
-            return ((game != null) && game.InRaid)
+            var inRaid = ((game != null) && game.InRaid)
                 || ((botGame != null) && botGame.Status != GameStatus.Stopped
                                       && botGame.Status != GameStatus.Stopping
                                       && botGame.Status != GameStatus.SoftStopping);
+
+            if (!inRaid)
+            {
+                return false;
+            }
+
+            // The hideout runs its own game world and session too, so the checks above report a
+            // raid there and the peek/mini-map popped up with the map of the last raid.
+            var location = Singleton<GameWorld>.Instance?.MainPlayer?.Location;
+            return !IsHideoutLocation(location);
+        }
+
+        // ids from SPT_Data/database/locations/hideout/base.json: Id, _Id and Name
+        private static readonly HashSet<string> HideoutLocations = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "hideout",
+            "599319c986f7740dca3070a6",
+        };
+
+        private static bool IsHideoutLocation(string location)
+        {
+            return !string.IsNullOrEmpty(location) && HideoutLocations.Contains(location);
         }
 
         // SPT 4.x hands the client GUID location ids for some raids instead of the classic
@@ -176,7 +241,9 @@ namespace DynamicMaps.Utils
 
         public static bool IsTrackedBoss(this IPlayer player)
         {
-            return player.Profile.Side == EPlayerSide.Savage && _trackedBosses.Contains(player.Profile.Info.Settings.Role);
+            return player != null
+                && player.Profile.Side == EPlayerSide.Savage
+                && IsBossRole(player.Profile.Info.Settings.Role);
         }
 
         public static bool IsPMC(this IPlayer player)

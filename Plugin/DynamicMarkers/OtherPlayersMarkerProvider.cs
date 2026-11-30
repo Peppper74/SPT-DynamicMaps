@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using Comfort.Common;
 using DynamicMaps.Config;
@@ -88,6 +88,9 @@ namespace DynamicMaps.DynamicMarkers
         private MapView _lastMapView;
         private Dictionary<Player, PlayerMapMarker> _playerMarkers = [];
 
+        // one classification line per role per raid - the fastest way to see why a unit ended up in a category
+        private readonly HashSet<string> _loggedRoles = new HashSet<string>();
+
         public void OnShowInRaid(MapView map)
         {
             _lastMapView = map;
@@ -113,6 +116,8 @@ namespace DynamicMaps.DynamicMarkers
 
         public void OnRaidEnd(MapView map)
         {
+            _loggedRoles.Clear();
+
             // unregister from events since map is ending
             var gameWorld = Singleton<GameWorld>.Instance;
             if (gameWorld is not null)
@@ -264,6 +269,12 @@ namespace DynamicMaps.DynamicMarkers
                 category = _scavCategory;
                 imagePath = _scavImagePath;
                 color = Settings.ScavColor.Value;
+            }
+
+            if (!string.IsNullOrEmpty(category) && _loggedRoles.Add(player.Profile.Info.Settings.Role.ToString()))
+            {
+                Plugin.Log.LogInfo($"DynamicMaps player role: {player.Profile.Info.Settings.Role} "
+                                   + $"(side={player.Profile.Side}) -> {category}");
             }
 
             if (!ShouldShowCategory(category))

@@ -24,6 +24,21 @@ namespace DynamicMaps.Utils
 
         public static Sprite GetOrLoadCachedSprite(string path)
         {
+            var sprite = TryGetOrLoadCachedSprite(path);
+            if (sprite == null)
+            {
+                Plugin.Log.LogError($"TextureUtils: image not found '{Path.Combine(Plugin.Path, path)}'");
+            }
+
+            return sprite;
+        }
+
+        /// <summary>
+        /// Same as <see cref="GetOrLoadCachedSprite"/> but stays quiet when the file is absent, so it can be
+        /// used for optional per-item icons without spamming the log.
+        /// </summary>
+        public static Sprite TryGetOrLoadCachedSprite(string path)
+        {
             if (_spriteCache.TryGetValue(path, out var cached) && IsAlive(cached))
                 return cached;
 
@@ -31,7 +46,6 @@ namespace DynamicMaps.Utils
             var texture = LoadTexture2DFromPath(absolutePath);
             if (texture == null)
             {
-                Plugin.Log.LogError($"TextureUtils: image not found '{absolutePath}'");
                 _spriteCache.Remove(path);
                 return null;
             }

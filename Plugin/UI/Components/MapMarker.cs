@@ -50,6 +50,13 @@ namespace DynamicMaps.UI.Components
                     {LayerStatus.OnTop, 1.0f},
                     {LayerStatus.FullReveal, 1.0f},
                 }},
+                {"Loot", new Dictionary<LayerStatus, float> {
+                    // the icon stays readable next to the level indicator (^ / v)
+                    {LayerStatus.Hidden, 0.80f},
+                    {LayerStatus.Underneath, 0.80f},
+                    {LayerStatus.OnTop, 1.0f},
+                    {LayerStatus.FullReveal, 1.0f},
+                }},
             };
         public static Dictionary<string, Dictionary<LayerStatus, float>> CategoryLabelAlphaLayerStatus { get; protected set; }
             = new Dictionary<string, Dictionary<LayerStatus, float>>
@@ -86,7 +93,15 @@ namespace DynamicMaps.UI.Components
 
         public event Action<ILayerBound> OnPositionChanged;
 
+        private const string _lootCategory = "Loot";
+        private const string _aboveLevelIndicator = "^";         // loot is above the shown level
+        private const string _belowLevelIndicator = "v";         // loot is below the shown level
+        private const float _levelIndicatorOffset = 22f;         // distance from the icon, in marker units
+
         public string Text { get; protected set; }
+        private TextMeshProUGUI _levelIndicator;
+        private RectTransform _levelArrowRect;
+        private Image _levelArrowImage;
         public string Category { get; protected set; }
         public MapView ContainingMapView { get; set; }
 
@@ -267,6 +282,86 @@ namespace DynamicMaps.UI.Components
             return marker;
         }
 
+        /// <summary>
+        /// Small "^" / "v" above (or below) the icon, shown when the item lies on another level.
+        /// It is created lazily so that markers never on another level do not pay for it.
+        /// </summary>
+        private void ShowLevelIndicator(bool above)
+        {
+            if (_levelIndicator == null)
+            {
+                var indicatorGO = UIUtils.CreateUIGameObject(gameObject, "levelIndicator");
+                indicatorGO.AddComponent<CanvasRenderer>();
+
+                var rect = indicatorGO.GetRectTransform();
+                rect.anchorMin = new Vector2(0.5f, 0.5f);
+                rect.anchorMax = new Vector2(0.5f, 0.5f);
+                rect.pivot = new Vector2(0.5f, 0.5f);
+                rect.sizeDelta = new Vector2(24f, 24f);
+
+                // The arrow is a child so the text and the sprite do not share one CanvasRenderer.
+                var arrowGO = UIUtils.CreateUIGameObject(indicatorGO, "arrow");
+                arrowGO.AddComponent<CanvasRenderer>();
+                _levelArrowRect = arrowGO.GetRectTransform();
+                _levelArrowRect.anchorMin = new Vector2(0.5f, 0.5f);
+                _levelArrowRect.anchorMax = new Vector2(0.5f, 0.5f);
+                _levelArrowRect.pivot = new Vector2(0.5f, 0.5f);
+                _levelArrowRect.sizeDelta = new Vector2(20f, 20f);
+                _levelArrowRect.anchoredPosition = Vector2.zero;
+                _levelArrowImage = arrowGO.AddComponent<Image>();
+                _levelArrowImage.raycastTarget = false;
+
+                _levelIndicator = indicatorGO.AddComponent<TextMeshProUGUI>();
+                _levelIndicator.alignment = TextAlignmentOptions.Center;
+                _levelIndicator.enableAutoSizing = false;
+                _levelIndicator.fontSize = 22f;
+                _levelIndicator.raycastTarget = false;
+                _levelIndicator.text = "v";
+
+                TrySetOutlineAndResize();
+                UIUtils.TrySetTMPOutline(_levelIndicator);
+            }
+
+            // Scales with the marker: 30 px icon -> 22 px gap, 20 px icon -> 15 px.
+            float indicatorOffset = _size.y * 0.73f;
+            _levelIndicator.GetRectTransform().anchoredPosition = new Vector2(0f, above ? indicatorOffset : -indicatorOffset);
+            _levelArrowRect.sizeDelta = new Vector2(_size.y * 0.62f, _size.y * 0.62f);
+
+            Sprite arrow = LevelArrowSprite();
+            if (arrow != null)
+            {
+                _levelArrowImage.sprite = arrow;
+                _levelArrowImage.enabled = true;
+                // the arrow is a white silhouette too, so it takes the marker's colour like the icon does
+                _levelArrowImage.color = new Color(Color.r, Color.g, Color.b, 0.95f);
+                _levelArrowRect.localRotation = above ? Quaternion.identity : Quaternion.Euler(0f, 0f, 180f);
+                _levelIndicator.text = string.Empty;
+            }
+            else
+            {
+                _levelArrowImage.enabled = false;
+                _levelArrowRect.localRotation = Quaternion.identity;
+                _levelIndicator.text = above ? _aboveLevelIndicator : _belowLevelIndicator;
+                _levelIndicator.color = new Color(Color.r, Color.g, Color.b, 0.95f);
+            }
+
+            _levelIndicator.gameObject.SetActive(true);
+        }
+
+        private static Sprite _levelArrowSprite;
+        private static bool _levelArrowProbed;
+
+        private static Sprite LevelArrowSprite()
+        {
+            if (!_levelArrowProbed)
+            {
+                _levelArrowProbed = true;
+                _levelArrowSprite = TextureUtils.TryGetOrLoadCachedSprite("Markers/Custom/level_arrow.png");
+            }
+
+            return _levelArrowSprite;
+        }
+
         protected virtual void OnEnable()
         {
             TrySetOutlineAndResize();
@@ -323,6 +418,24 @@ namespace DynamicMaps.UI.Components
             if (CategoryLabelAlphaLayerStatus.ContainsKey(Category))
             {
                 labelAlpha = CategoryLabelAlphaLayerStatus[Category][status];
+            }
+
+            // Loot markers of another level get a small "above"/"below" indicator next to the icon,
+            // so it is clear which floor to look at without switching levels. The icon and the name
+            // stay untouched.
+            if (Category == _lootCategory)
+            {
+                var above = status == LayerStatus.Hidden;
+                var below = status == LayerStatus.Underneath;
+
+                if (above || below)
+                {
+                    ShowLevelIndicator(above);
+                }
+                else if (_levelIndicator != null)
+                {
+                    _levelIndicator.gameObject.SetActive(false);
+                }
             }
 
             Image.color = new Color(Image.color.r, Image.color.g, Image.color.b, imageAlpha);
