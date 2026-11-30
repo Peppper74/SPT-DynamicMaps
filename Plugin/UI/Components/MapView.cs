@@ -38,7 +38,13 @@ namespace DynamicMaps.UI.Components
         public float ZoomMini { get; private set; }
         public bool IsMiniMapActive { get; set; }
         private float ZoomCurrent => IsMiniMapActive ? ZoomMini : ZoomMain;
-        
+
+        // Zoom limits are derived from the mask the map is drawn into. The mini-map reuses the same map
+        // view inside a 275 px frame, so the full-screen limits made every mini zoom value behave as "max".
+        private RectTransform _miniMaskTransform;
+        private float _mainZoomMin;
+        private float _mainZoomMax;
+        private bool _miniLimitsActive;
         public Vector2 MainMapPos { get; private set; } = Vector2.zero;
         
         private Vector2 _immediateMapAnchor = Vector2.zero;
@@ -238,6 +244,13 @@ namespace DynamicMaps.UI.Components
             // set min/max zoom based on parent's rect transform
             SetMinMaxZoom(maskTransform);
 
+            // the map can be loaded while the mini-map is already up; that frame is much smaller, so the
+            // limits have to come from it or the mini zoom looks maxed out
+            if (IsMiniMapActive && _miniMaskTransform != null)
+            {
+                ApplyMiniMapLimits(_miniMaskTransform);
+            }
+
             // load all layers in the order of level
             // BSG has extension method deconstruct for KVP, so have to do this
             foreach (var pair in mapDef.Layers.OrderBy(pair => pair.Value.Level))
@@ -245,6 +258,14 @@ namespace DynamicMaps.UI.Components
                 var layerName = pair.Key;
                 var layerDef = pair.Value;
                 var layer = MapLayer.Create(MapLayerContainer, layerName, layerDef, -CoordinateRotation);
+                if (layer is null)
+                {
+                    // the layer image did not load; skipping it keeps the rest of the map usable instead
+                    // of throwing a NullReferenceException out of LoadMap
+                    Plugin.Log.LogWarning($"Skipping layer '{layerName}' of '{mapDef.DisplayName}': image '{layerDef.ImagePath}' could not be loaded");
+                    continue;
+                }
+
                 layer.IsOnDefaultLevel = layerDef.Level == mapDef.DefaultLevel;
 
                 _layers.Add(layer);
@@ -419,7 +440,7 @@ namespace DynamicMaps.UI.Components
                     return;
                 
                 ZoomMain = zoomNew;
-                Settings.ZoomMainMap.Value = ActualToNormalized(zoomNew);
+                Settings.SetValueSilently(Settings.ZoomMainMap, ActualToNormalized(zoomNew));
             }
 
             if (updateMiniZoom)
@@ -428,7 +449,7 @@ namespace DynamicMaps.UI.Components
                     return;
                 
                 ZoomMini = zoomNew;
-                Settings.ZoomMiniMap.Value = ActualToNormalized(zoomNew);
+                Settings.SetValueSilently(Settings.ZoomMiniMap, ActualToNormalized(zoomNew));
             }
 
             ApplyZoom(ZoomCurrent, tweenTime);
@@ -442,6 +463,81 @@ namespace DynamicMaps.UI.Components
         public void ApplyMiniMapZoom()
         {
             ApplyZoom(ZoomMini, 0f);
+        }
+
+        /// <summary>
+        /// Switch the view into the mini-map frame: the zoom range belongs to that frame, not to the
+        /// full-screen mask the map was loaded with.
+        /// </summary>
+        public void EnterMiniMapMode(RectTransform miniMask)
+        {
+            if (miniMask == null)
+            {
+                return;
+            }
+
+            if (!_miniLimitsActive)
+            {
+                _mainZoomMin = ZoomMin;
+                _mainZoomMax = ZoomMax;
+                _miniLimitsActive = true;
+            }
+
+            _miniMaskTransform = miniMask;
+            ApplyMiniMapLimits(miniMask);
+
+            IsMiniMapActive = true;
+            ApplyZoom(ZoomMini, 0f);
+        }
+
+        public void ExitMiniMapMode()
+        {
+            IsMiniMapActive = false;
+
+            if (!_miniLimitsActive)
+            {
+                ApplyZoom(ZoomMain, 0f);
+                return;
+            }
+
+            _miniLimitsActive = false;
+            ZoomMin = _mainZoomMin;
+            ZoomMax = _mainZoomMax;
+            ZoomMain = Mathf.Clamp(ZoomMain, ZoomMin, ZoomMax);
+
+            ApplyZoom(ZoomMain, 0f);
+        }
+
+        /// <summary>
+        /// Drops the mini-map ranges without touching the view - used at raid end, when the map is about
+        /// to be torn down and applying a zoom would touch destroyed objects.
+        /// </summary>
+        public void ResetMiniMapLimits()
+        {
+            IsMiniMapActive = false;
+
+            if (!_miniLimitsActive)
+            {
+                return;
+            }
+
+            _miniLimitsActive = false;
+            ZoomMin = _mainZoomMin;
+            ZoomMax = _mainZoomMax;
+            ZoomMain = Mathf.Clamp(ZoomMain, ZoomMin, ZoomMax);
+        }
+
+        private void ApplyMiniMapLimits(RectTransform miniMask)
+        {
+            var mapSize = RectTransform.sizeDelta;
+            if (miniMask == null || mapSize.x <= 0f || mapSize.y <= 0f)
+            {
+                return;
+            }
+
+            ZoomMin = Mathf.Min(miniMask.sizeDelta.x / mapSize.x, miniMask.sizeDelta.y / mapSize.y) / _zoomMinScaler;
+            ZoomMax = _zoomMaxScaler * ZoomMin;
+            ZoomMini = NormalizedToActual(Settings.ZoomMiniMap.Value);
         }
         
         private void ApplyZoom(float zoom, float tweenTime)

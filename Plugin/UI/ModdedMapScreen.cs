@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using BepInEx.Configuration;
@@ -114,7 +114,9 @@ namespace DynamicMaps.UI
         private KeyboardShortcut _zoomMiniMapInShortcut;
         private KeyboardShortcut _zoomMiniMapOutShortcut;
 
-        public static DmServerConfig ServerConfig;
+        private static bool _serverConfigMissingLogged;
+
+        public static DmServerConfig ServerConfig = new();
         public class DmServerConfig
         {
             public bool AllowShowFriendlyPlayerMarkersInRaid;
@@ -132,6 +134,57 @@ namespace DynamicMaps.UI
         {
             var go = UIUtils.CreateUIGameObject(parent, "ModdedMapBlock");
             return go.AddComponent<ModdedMapScreen>();
+        }
+
+        // The mod's controls are built from two vanilla UI objects.
+        private const string SliderPrefabPath = "Common UI/InventoryScreen/Map Panel/MapBlock/ZoomScroll";
+        private const string DropdownPrefabPath = "Common UI/InventoryScreen/SkillsAndMasteringPanel/BottomPanel/SkillsPanel/Options/Filter";
+
+        private static bool _prefabErrorLogged;
+
+        /// <summary>
+        /// Finds a vanilla UI object by path without throwing when the game's hierarchy no longer
+        /// matches. A hardcoded path that hits nothing used to throw a NullReferenceException out of
+        /// Awake, which said nothing about what had actually changed.
+        /// </summary>
+        internal static GameObject FindUIPrefab(string path)
+        {
+            var commonUI = Singleton<CommonUI>.Instance;
+            if (commonUI is null || string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
+
+            var found = commonUI.transform.Find(path);
+            return found is null ? null : found.gameObject;
+        }
+
+        /// <summary>
+        /// Both prefabs are required: the dropdown loads the map and the slider drives the level, so a
+        /// missing one means the game UI changed and the mod cannot work. Better to stay on the vanilla
+        /// map screen and say so than to throw somewhere inside the UI build.
+        /// </summary>
+        internal static bool ValidatePrefabs(out string missing)
+        {
+            missing = null;
+
+            if (FindUIPrefab(DropdownPrefabPath) is null)
+            {
+                missing = DropdownPrefabPath;
+            }
+            else if (FindUIPrefab(SliderPrefabPath) is null)
+            {
+                missing = SliderPrefabPath;
+            }
+
+            if (missing is not null && !_prefabErrorLogged)
+            {
+                _prefabErrorLogged = true;
+                Plugin.Log.LogError($"DynamicMaps: the game UI no longer contains '{missing}', so the modded map "
+                                    + "screen cannot be built. The vanilla map screen will be used instead.");
+            }
+
+            return missing is null;
         }
 
         #region Unity Methods
@@ -176,14 +229,16 @@ namespace DynamicMaps.UI
             // create map controls
 
             // level select slider
-            var sliderPrefab = Singleton<CommonUI>.Instance.transform.Find("Common UI/InventoryScreen/Map Panel/MapBlock/ZoomScroll").gameObject;
+            var sliderPrefab = FindUIPrefab(SliderPrefabPath)
+                ?? throw new InvalidOperationException($"DynamicMaps: UI prefab not found: {SliderPrefabPath}");
             _levelSelectSlider = LevelSelectSlider.Create(sliderPrefab, RectTransform);
             _levelSelectSlider.OnLevelSelectedBySlider += _mapView.SelectTopLevel;
             _mapView.OnLevelSelected += (level) => _levelSelectSlider.SelectedLevel = level;
             _levelSelectSlider.gameObject.SetActive(false);
 
             // map select dropdown, this will call LoadMap on the first option
-            var selectPrefab = Singleton<CommonUI>.Instance.transform.Find("Common UI/InventoryScreen/SkillsAndMasteringPanel/BottomPanel/SkillsPanel/Options/Filter").gameObject;
+            var selectPrefab = FindUIPrefab(DropdownPrefabPath)
+                ?? throw new InvalidOperationException($"DynamicMaps: UI prefab not found: {DropdownPrefabPath}");
             _mapSelectDropdown = MapSelectDropdown.Create(selectPrefab, RectTransform);
             _mapSelectDropdown.OnMapSelected += ChangeMap;
 
@@ -328,19 +383,24 @@ namespace DynamicMaps.UI
             }
 
             IsShowingMapScreen = true;
-            
-            transform.parent.Find("MapBlock").gameObject.SetActive(false);
-            transform.parent.Find("EmptyBlock").gameObject.SetActive(false);
-            transform.parent.gameObject.SetActive(true);
+
+            // the vanilla map blocks are hidden while the modded map is up; they are not guaranteed to
+            // exist (and the parent can be gone while the map screen is being torn down)
+            var mapParent = transform.parent;
+            if (mapParent is not null)
+            {
+                mapParent.Find("MapBlock")?.gameObject.SetActive(false);
+                mapParent.Find("EmptyBlock")?.gameObject.SetActive(false);
+                mapParent.gameObject.SetActive(true);
+            }
+
             transform.SetAsLastSibling();
 
             Show(false);
             // EFT resets nested canvas sorting while changing inventory panels.
             // Reapply it after the native screen transition, immediately before render.
+            EnsureMapScreenCanvas();
             var mapCanvas = _mapView.GetComponent<Canvas>();
-            mapCanvas.overrideSorting = true;
-            mapCanvas.sortingOrder = 32767;
-            mapCanvas.enabled = true;
             var visibilityGroup = gameObject.GetComponent<CanvasGroup>() ?? gameObject.AddComponent<CanvasGroup>();
             visibilityGroup.alpha = 1f;
             visibilityGroup.ignoreParentGroups = true;
@@ -356,6 +416,12 @@ namespace DynamicMaps.UI
         // see whether the modded map is rendered and, if not, which part of it is off.
         internal void DumpRenderState(string reason)
         {
+            // off by default - see Utils/Diagnostics.cs
+            if (!Diagnostics.Enabled)
+            {
+                return;
+            }
+
             try
             {
                 Plugin.Log.LogInfo($"--- DynamicMaps render dump ({reason}) ---");
@@ -368,6 +434,8 @@ namespace DynamicMaps.UI
 
                 var canvas = _mapView.GetComponent<Canvas>();
                 Plugin.Log.LogInfo($"mapView canvas: enabled={canvas?.enabled}, override={canvas?.overrideSorting}, order={canvas?.sortingOrder}, root={canvas?.rootCanvas?.name}, rootOrder={canvas?.rootCanvas?.sortingOrder}, rootOverride={canvas?.rootCanvas?.overrideSorting}");
+
+                DumpTextsOutsideMask();
 
                 var layers = _mapView.MapLayerContainer.GetComponentsInChildren<MapLayer>(true);
                 Plugin.Log.LogInfo($"layers: {layers?.Length}");
@@ -403,6 +471,67 @@ namespace DynamicMaps.UI
             }
         }
 
+        // Temporary port diagnostics: the overlay modes used to leave labels on screen, so
+        // every visible text of the mod block that falls outside the mask is reported.
+        private void DumpTextsOutsideMask()
+        {
+            try
+            {
+                var maskScreenRect = GetScreenRect(_scrollMask.GetRectTransform());
+                Plugin.Log.LogInfo($"mask screen rect: {maskScreenRect}");
+
+                var reported = 0;
+                foreach (var text in GetComponentsInChildren<TMPro.TextMeshProUGUI>(true))
+                {
+                    if (text == null || !text.gameObject.activeInHierarchy || text.color.a <= 0.01f)
+                    {
+                        continue;
+                    }
+
+                    var textScreenRect = GetScreenRect(text.GetRectTransform());
+                    if (textScreenRect.width < 1f || textScreenRect.height < 1f)
+                    {
+                        // the map view is scaled to zero before the first zoom, which degenerates
+                        // every label rect - not a leftover
+                        continue;
+                    }
+
+                    if (maskScreenRect.Overlaps(textScreenRect))
+                    {
+                        continue;
+                    }
+
+                    Plugin.Log.LogWarning($"  text outside mask: '{text.name}' = '{text.text}' "
+                        + $"alpha={text.color.a:0.00}, screen={textScreenRect}, parent='{text.transform.parent?.name}'");
+
+                    reported++;
+                    if (reported >= 12)
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"Text dump failed: {e.Message}");
+            }
+        }
+
+        private static Rect GetScreenRect(RectTransform rectTransform)
+        {
+            var corners = new Vector3[4];
+            rectTransform.GetWorldCorners(corners);
+
+            var canvas = rectTransform.GetComponentInParent<Canvas>();
+            var camera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? canvas.worldCamera
+                : null;
+
+            var min = RectTransformUtility.WorldToScreenPoint(camera, corners[0]);
+            var max = RectTransformUtility.WorldToScreenPoint(camera, corners[2]);
+            return new Rect(min, max - min);
+        }
+
         internal void OnMapScreenClose()
         {
             if (_rememberMapPosition)
@@ -412,10 +541,13 @@ namespace DynamicMaps.UI
             
             Hide();
             IsShowingMapScreen = false;
+
+            // zoom and similar values are written to the config without disk writes while the map is
+            // open; flush them once here instead of on every zoom step
+            Settings.SaveIfDirty();
             
             if (_peekComponent is not null && _peekComponent.WasMiniMapActive)
             {
-                _mapView.ApplyMiniMapZoom();
                 _peekComponent.BeginMiniMap();
             }
         }
@@ -427,19 +559,54 @@ namespace DynamicMaps.UI
         /// </summary>
         internal void UseOverlayCanvasSorting()
         {
+            // A nested canvas with overridden sorting is not clipped by the mod's mask, and simply
+            // clearing overrideSorting does not stick on this build. Removing the canvas lets the map
+            // content be drawn by the parent canvas again, which the mask does clip; the inventory
+            // map screen re-adds the canvas, because there it has to stay above the inventory.
+            var canvas = _mapView.GetComponent<Canvas>();
+            if (canvas != null)
+            {
+                Destroy(canvas);
+            }
+
+            var raycaster = _mapView.GetComponent<GraphicRaycaster>();
+            if (raycaster != null)
+            {
+                Destroy(raycaster);
+            }
+        }
+
+        /// <summary>
+        /// The inventory map screen needs its own canvas with a high sorting order to stay above the
+        /// inventory; it is recreated here if the overlay path removed it.
+        /// </summary>
+        private void EnsureMapScreenCanvas()
+        {
             var canvas = _mapView.GetComponent<Canvas>();
             if (canvas == null)
             {
+                canvas = _mapView.gameObject.AddComponent<Canvas>();
+                _mapView.gameObject.AddComponent<GraphicRaycaster>();
+            }
+
+            // AddComponent returns null while a Canvas destroyed by UseOverlayCanvasSorting is still
+            // pending destruction, and dereferencing it here threw inside the show path
+            if (canvas == null)
+            {
+                Plugin.Log.LogWarning("DynamicMaps: the canvas of the map view could not be created; the map may draw behind the inventory");
                 return;
             }
 
-            canvas.overrideSorting = false;
-            canvas.sortingOrder = 0;
+            canvas.overrideSorting = true;
+            canvas.sortingOrder = 32767;
             canvas.enabled = true;
         }
 
         internal void Show(bool playAnimation)
         {
+            // the game re-applies a scale to the map block while the inventory lays out
+            RectTransform.localScale = Vector3.one;
+
             if (!_initialized)
             {
                 //Plugin.Log.LogInfo("Map was not initialized, is resetting size and position");
@@ -485,13 +652,61 @@ namespace DynamicMaps.UI
             gameObject.SetActive(false);
         }
 
+        /// <summary>
+        /// Called when a new raid starts: the game's OnDispose hook does not always run between
+        /// two raids on the same location, which left the previous raid's markers on the map.
+        /// </summary>
+        internal void ResetRaidState()
+        {
+            Plugin.Log.LogInfo("DynamicMaps: new raid, clearing markers left by the previous one");
+
+            foreach (var dynamicProvider in _dynamicMarkerProviders.Values)
+            {
+                try
+                {
+                    dynamicProvider.OnRaidEnd(_mapView);
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogError($"Dynamic marker provider {dynamicProvider} threw exception in ResetRaidState: {e.Message}");
+                }
+            }
+
+            // whatever is still attached was created by the previous raid, the providers re-add
+            // their markers when the map is shown again
+            foreach (var marker in _mapView.GetComponentsInChildren<MapMarker>(true))
+            {
+                if (marker == null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    _mapView.RemoveMapMarker(marker);
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogWarning($"Marker could not be removed on raid reset: {e.Message}");
+                }
+            }
+
+            // Reload the map on the next show. Everything above only removed markers: the static markers
+            // of the map data (locked doors, switches, transits) are created by MapView.LoadMap and are
+            // not owned by any provider, so without unloading they would be gone for the rest of the raid
+            // - ChangeMap returns early while CurrentMapDef is unchanged.
+            _mapView.UnloadMap();
+
+            _savedMainMapPos = Vector2.zero;
+        }
+
         private void OnRaidEnd()
         {
             if (_peekComponent is null && !BattleUIScreenShowPatch.IsAttached) return;
             
             // Reset saved main map position
             _savedMainMapPos = Vector2.zero;
-            _mapView.IsMiniMapActive = false;
+            _mapView.ResetMiniMapLimits();
             
             foreach (var dynamicProvider in _dynamicMarkerProviders.Values)
             {
@@ -540,6 +755,10 @@ namespace DynamicMaps.UI
             RectTransform.sizeDelta = new Vector2(rect.width, rect.height);
             RectTransform.anchoredPosition = Vector2.zero;
 
+            // the canvas scaler already maps the reference resolution onto the screen, so any
+            // scale here shrank the map and left a border around it
+            RectTransform.localScale = Vector3.one;
+
             _scrollRect.GetRectTransform().sizeDelta = RectTransform.sizeDelta;
 
             SetMaskLayout(RectTransform.sizeDelta + MaskSizeModifierOutOfRaid, MaskPositionOutOfRaid, MaskAnchorCenter, MaskAnchorCenter);
@@ -561,6 +780,7 @@ namespace DynamicMaps.UI
             // turn on cursor and off player position texts
             _cursorPositionText.gameObject.SetActive(true);
             _levelSelectSlider.gameObject.SetActive(true);
+            _mapSelectDropdown.gameObject.SetActive(true);
             _playerPositionText.gameObject.SetActive(false);
         }
 
@@ -573,6 +793,7 @@ namespace DynamicMaps.UI
             _cursorPositionText.gameObject.SetActive(true);
             _playerPositionText.gameObject.SetActive(true);
             _levelSelectSlider.gameObject.SetActive(!ShowingMiniMap);
+            _mapSelectDropdown.gameObject.SetActive(true);
         }
 
         private void AdjustForPeek(bool playAnimation)
@@ -601,6 +822,7 @@ namespace DynamicMaps.UI
             _cursorPositionText.gameObject.SetActive(false);
             _playerPositionText.gameObject.SetActive(false);
             _levelSelectSlider.gameObject.SetActive(false);
+            _mapSelectDropdown.gameObject.SetActive(false);
         }
 
         private static readonly Vector2 MaskAnchorCenter = new Vector2(0.5f, 0.5f);
@@ -692,8 +914,16 @@ namespace DynamicMaps.UI
             
             // filter dropdown to only maps containing the internal map name
             var mapInternalName = GameUtils.GetCurrentMapInternalName();
-            _mapSelectDropdown.FilterByInternalMapName(mapInternalName);
-            _mapSelectDropdown.LoadFirstAvailableMap();
+            if (_mapSelectDropdown.FilterByInternalMapName(mapInternalName))
+            {
+                _mapSelectDropdown.LoadFirstAvailableMap();
+            }
+            else
+            {
+                // this location has no map data - leave the map empty rather than silently showing
+                // another location's map (Factory opened Customs this way)
+                Plugin.Log.LogWarning($"DynamicMaps: no map for location '{mapInternalName}'. Select a map in the dropdown.");
+            }
             
             if (ShowingMiniMap)
             {
@@ -1055,62 +1285,81 @@ namespace DynamicMaps.UI
             
             if (Settings.ShowAirdropsInRaid.Value)
             {
-                GetMarkerProvider<AirdropMarkerProvider>()
-                    .RefreshMarkers();
+                GetMarkerProvider<AirdropMarkerProvider>()?.RefreshMarkers();
             }
 
             if (Settings.ShowWishListItemsInRaid.Value)
             {
-                GetMarkerProvider<LootMarkerProvider>()
-                    .RefreshMarkers();
+                GetMarkerProvider<LootMarkerProvider>()?.RefreshMarkers();
             }
 
             if (Settings.ShowHiddenStashesInRaid.Value)
             {
-                GetMarkerProvider<HiddenStashMarkerProvider>()
-                    .RefreshMarkers();
+                GetMarkerProvider<HiddenStashMarkerProvider>()?.RefreshMarkers();
             }
 
             // Transits
             if (Settings.ShowTransitPointsInRaid.Value)
             {
-                GetMarkerProvider<TransitMarkerProvider>()
-                    .RefreshMarkers(_mapView);
+                GetMarkerProvider<TransitMarkerProvider>()?.RefreshMarkers(_mapView);
             }
 
-            // Secret Exfils
-            AddRemoveMarkerProvider<SecretMarkerProvider>(Settings.ShowSecretPointsInRaid.Value);
+            // Secret Exfils (the provider is registered above, with the same setting)
             if (Settings.ShowSecretPointsInRaid.Value)
             {
-                var provider = GetMarkerProvider<SecretMarkerProvider>();
-                provider.ShowExtractStatusInRaid = Settings.ShowExtractStatusInRaid.Value;
+                var secretProvider = GetMarkerProvider<SecretMarkerProvider>();
+                if (secretProvider is not null)
+                {
+                    secretProvider.ShowExtractStatusInRaid = Settings.ShowExtractStatusInRaid.Value;
+                }
             }
 
             // Exfils
             AddRemoveMarkerProvider<ExtractMarkerProvider>(Settings.ShowExtractsInRaid.Value);
             if (Settings.ShowExtractsInRaid.Value)
             {
-                var provider = GetMarkerProvider<ExtractMarkerProvider>();
-                provider.ShowExtractStatusInRaid = Settings.ShowExtractStatusInRaid.Value;
+                var extractProvider = GetMarkerProvider<ExtractMarkerProvider>();
+                if (extractProvider is not null)
+                {
+                    extractProvider.ShowExtractStatusInRaid = Settings.ShowExtractStatusInRaid.Value;
+                }
             }
 
             // other player markers
-            var needOtherPlayerMarkers = Settings.ShowFriendlyPlayerMarkersInRaid.Value
-                                      || Settings.ShowEnemyPlayerMarkersInRaid.Value
-                                      || Settings.ShowBossMarkersInRaid.Value
-                                      || Settings.ShowScavMarkersInRaid.Value;
+            // the server restricts what may be shown at all, so it belongs in the union that decides
+            // whether the provider is created - otherwise it ran and queried players for nothing
+            if (!MenuLoadPatch.ServerConfigLoaded && !_serverConfigMissingLogged)
+            {
+            _serverConfigMissingLogged = true;
+            Plugin.Log.LogWarning("DynamicMaps: the server-side marker permissions are not loaded; player, boss "
+            + "and scav markers stay off until the request succeeds (it is retried on every menu load)");
+            }
+
+                        var needOtherPlayerMarkers = (Settings.ShowFriendlyPlayerMarkersInRaid.Value && ServerConfig.AllowShowFriendlyPlayerMarkersInRaid)
+                                      || (Settings.ShowEnemyPlayerMarkersInRaid.Value && ServerConfig.AllowShowEnemyPlayerMarkersInRaid)
+                                      || (Settings.ShowBossMarkersInRaid.Value && ServerConfig.AllowShowBossMarkersInRaid)
+                                      || (Settings.ShowScavMarkersInRaid.Value && ServerConfig.AllowShowScavMarkersInRaid);
+
+            Plugin.Log.LogInfo($"DynamicMaps markers: own={Settings.ShowPlayerMarker.Value}, others={needOtherPlayerMarkers} "
+                               + $"(server friendly={ServerConfig.AllowShowFriendlyPlayerMarkersInRaid}, "
+                               + $"enemy={ServerConfig.AllowShowEnemyPlayerMarkersInRaid}, "
+                               + $"boss={ServerConfig.AllowShowBossMarkersInRaid}, "
+                               + $"scav={ServerConfig.AllowShowScavMarkersInRaid})");
 
             AddRemoveMarkerProvider<OtherPlayersMarkerProvider>(needOtherPlayerMarkers);
             
             if (needOtherPlayerMarkers)
             {
-                var provider = GetMarkerProvider<OtherPlayersMarkerProvider>();
-                provider.ShowFriendlyPlayers = ServerConfig.AllowShowFriendlyPlayerMarkersInRaid && Settings.ShowFriendlyPlayerMarkersInRaid.Value;
-                provider.ShowEnemyPlayers = ServerConfig.AllowShowEnemyPlayerMarkersInRaid && Settings.ShowEnemyPlayerMarkersInRaid.Value;
-                provider.ShowScavs = ServerConfig.AllowShowScavMarkersInRaid && Settings.ShowScavMarkersInRaid.Value;
-                provider.ShowBosses = ServerConfig.AllowShowBossMarkersInRaid && Settings.ShowBossMarkersInRaid.Value;
-                
-                provider.RefreshMarkers();
+                var otherPlayersProvider = GetMarkerProvider<OtherPlayersMarkerProvider>();
+                if (otherPlayersProvider is not null)
+                {
+                    otherPlayersProvider.ShowFriendlyPlayers = ServerConfig.AllowShowFriendlyPlayerMarkersInRaid && Settings.ShowFriendlyPlayerMarkersInRaid.Value;
+                    otherPlayersProvider.ShowEnemyPlayers = ServerConfig.AllowShowEnemyPlayerMarkersInRaid && Settings.ShowEnemyPlayerMarkersInRaid.Value;
+                    otherPlayersProvider.ShowScavs = ServerConfig.AllowShowScavMarkersInRaid && Settings.ShowScavMarkersInRaid.Value;
+                    otherPlayersProvider.ShowBosses = ServerConfig.AllowShowBossMarkersInRaid && Settings.ShowBossMarkersInRaid.Value;
+
+                    otherPlayersProvider.RefreshMarkers();
+                }
             }
 
             // corpse markers
@@ -1125,14 +1374,17 @@ namespace DynamicMaps.UI
                                                             || Settings.ShowContainerLootInRaid.Value);
             if (needCorpseMarkers)
             {
-                var provider = GetMarkerProvider<CorpseMarkerProvider>();
-                provider.ShowFriendlyCorpses = Settings.ShowFriendlyCorpsesInRaid.Value;
-                provider.ShowKilledCorpses = Settings.ShowKilledCorpsesInRaid.Value;
-                provider.ShowFriendlyKilledCorpses = Settings.ShowFriendlyKilledCorpsesInRaid.Value;
-                provider.ShowBossCorpses = Settings.ShowBossCorpsesInRaid.Value;
-                provider.ShowOtherCorpses = Settings.ShowOtherCorpsesInRaid.Value;
-                
-                provider.RefreshMarkers();
+                var corpseProvider = GetMarkerProvider<CorpseMarkerProvider>();
+                if (corpseProvider is not null)
+                {
+                    corpseProvider.ShowFriendlyCorpses = Settings.ShowFriendlyCorpsesInRaid.Value;
+                    corpseProvider.ShowKilledCorpses = Settings.ShowKilledCorpsesInRaid.Value;
+                    corpseProvider.ShowFriendlyKilledCorpses = Settings.ShowFriendlyKilledCorpsesInRaid.Value;
+                    corpseProvider.ShowBossCorpses = Settings.ShowBossCorpsesInRaid.Value;
+                    corpseProvider.ShowOtherCorpses = Settings.ShowOtherCorpsesInRaid.Value;
+
+                    corpseProvider.RefreshMarkers();
+                }
             }
             
             if (ModDetection.HeliCrashLoaded)
@@ -1200,6 +1452,14 @@ namespace DynamicMaps.UI
                 && provider is ContainerLootMarkerProvider containerLootProvider)
             {
                 containerLootProvider.Tick();
+            }
+
+            // quest objectives are re-checked too, so a finished objective's marker goes away
+            // without closing and reopening the map
+            if (_dynamicMarkerProviders.TryGetValue(typeof(QuestMarkerProvider), out var questProvider)
+                && questProvider is QuestMarkerProvider questMarkerProvider)
+            {
+                questMarkerProvider.Tick(_mapView);
             }
         }
 

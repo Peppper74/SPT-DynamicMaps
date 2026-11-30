@@ -1,8 +1,8 @@
-{
+﻿{
   "DisplayName": "Factory (TarkovDev)",
   "Author": "Tarkov.dev",
   "AuthorLink": "https://tarkov.dev",
-  "MapInternalNames": [ "factory4_day", "factory4_night" ],
+  "MapInternalNames": [ "factory4_day", "factory4_night", "factory_event" ],
   "CoordinateRotation": 90,
   "Bounds": {
     "Min": {"x": -65, "y": -64.5},

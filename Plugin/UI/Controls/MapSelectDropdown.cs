@@ -131,16 +131,25 @@ namespace DynamicMaps.UI.Controls
             OnSelectDropdownMap(0);
         }
 
-        public void FilterByInternalMapName(string internalMapName)
+        /// <summary>
+        /// Restricts the dropdown to the MapDef of the current location. Returns false when this location
+        /// has no map data: the caller must not auto-load then, otherwise the alphabetically first map
+        /// (Customs) is opened for an unrelated location - which is what Factory did on SPT 1.3.0.
+        /// </summary>
+        public bool FilterByInternalMapName(string internalMapName)
         {
             _nameFilter = internalMapName;
-            if (FilteredMapDefs().FirstOrDefault() == null)
+
+            var matched = FilteredMapDefs().FirstOrDefault() != null;
+            if (!matched)
             {
                 _nameFilter = "";
-                Plugin.Log.LogWarning($"Cannot filter by {internalMapName}, no MapDefs match that map");
+                Plugin.Log.LogWarning($"Cannot filter by '{internalMapName}': no map data for this location. "
+                                      + "All maps stay selectable; pick one manually.");
             }
 
             ChangeAvailableMapDefs(FilteredMapDefs());
+            return matched;
         }
 
         public void ClearFilter()

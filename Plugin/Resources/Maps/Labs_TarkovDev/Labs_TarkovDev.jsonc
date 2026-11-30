@@ -1,8 +1,8 @@
-{
+﻿{
   "DisplayName": "Labs (TarkovDev)",
   "Author": "Tarkov.dev",
   "AuthorLink": "https://tarkov.dev",
-  "MapInternalNames": [ "laboratory" ],
+  "MapInternalNames": [ "laboratory", "laboratory_dark" ],
   "CoordinateRotation": 270,
   "Bounds": {
     "Min": {"x": -292, "y": -441},

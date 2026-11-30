@@ -39,7 +39,9 @@ namespace DynamicMaps.UI.Components
 
         private void Update()
         {
-            if (!GameUtils.ShouldShowMapInRaid())
+            // the peek/mini-map belongs to raids only: ShouldShowMapInRaid() is also true out of
+            // raid, which made the map show up in the hideout
+            if (!GameUtils.IsInRaid() || !GameUtils.ShouldShowMapInRaid())
             {
                 if (ShowingMiniMap)
                 {
@@ -170,8 +172,7 @@ namespace DynamicMaps.UI.Components
             if (ShowingMiniMap) return;
             
             ShowingMiniMap = true;
-            MapScreen.MapView.IsMiniMapActive = true;
-            MapScreen.MapView.ApplyMiniMapZoom();
+            MapScreen.MapView.EnterMiniMapMode(RectTransform);
             
             // just in case something else is attached and tries to be in front
             transform.SetAsLastSibling();
@@ -187,7 +188,7 @@ namespace DynamicMaps.UI.Components
             if (!ShowingMiniMap) return;
             
             ShowingMiniMap = false;
-            MapScreen.MapView.IsMiniMapActive = false;
+            MapScreen.MapView.ExitMiniMapMode();
             
             MapScreen.Hide();
             MapScreen.transform.SetParent(MapScreenTrueParent);

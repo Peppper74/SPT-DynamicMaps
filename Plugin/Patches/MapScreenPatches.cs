@@ -1,8 +1,10 @@
 using System;
+using System.Linq;
 using System.Reflection;
 using SPTushonka.Reflection.Patching;
 using DynamicMaps.Config;
 using DynamicMaps.Utils;
+using EFT.InventoryLogic;
 using EFT.UI.Map;
 using HarmonyLib;
 
@@ -11,9 +13,24 @@ namespace DynamicMaps.Patches
     internal class MapScreenShowPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(MapScreen), nameof(MapScreen.Show));
-        }
+                {
+                    // MapScreen itself declares only Show(InventoryController, CompoundItem). The parameterless
+                    // Show() that appears in the same decompiled file belongs to a NESTED UI element, so asking
+                    // AccessTools for a Show() with no parameters returned null and aborted the whole plugin load.
+                    var method = AccessTools.Method(typeof(MapScreen), nameof(MapScreen.Show),
+                                                    new[] { typeof(InventoryController), typeof(CompoundItem) });
+
+                    if (method is not null)
+                    {
+                        return method;
+                    }
+
+                    // fall back to whatever Show the type declares itself - never one inherited from a base screen
+                    return typeof(MapScreen)
+                               .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                               .FirstOrDefault(m => m.Name == nameof(MapScreen.Show))
+                           ?? throw new MissingMethodException(typeof(MapScreen).FullName, nameof(MapScreen.Show));
+                }
 
         [PatchPostfix]
         public static void PatchPostfix(MapScreen __instance)
@@ -51,7 +68,7 @@ namespace DynamicMaps.Patches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(MapScreen), nameof(MapScreen.Close));
+            return AccessTools.Method(typeof(MapScreen), nameof(MapScreen.Close), Type.EmptyTypes);
         }
 
         [PatchPostfix]
