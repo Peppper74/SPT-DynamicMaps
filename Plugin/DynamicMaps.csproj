@@ -130,7 +130,8 @@
     <WriteLinesToFile File="@(VersionCs)" Lines="namespace DynamicMaps{public static class BuildInfo {public const string Version = &quot;$(Version)&quot;%3B}}" />
   </Target>
 
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+  <!-- SkipDeploy=true compiles without touching the game folder (the game locks the plugin dll while it runs). -->
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(SkipDeploy)' != 'true'">
     <ItemGroup>
       <ServerComponents Include="$(ProjectDir)../Server/bin/Release/mpstark-dynamicmaps/*.*" />
       <OutputDLL Include="$(ProjectDir)$(OutDir)$(TargetName).dll" />
