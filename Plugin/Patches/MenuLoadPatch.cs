@@ -1,4 +1,4 @@
-using DynamicMaps.UI;
+﻿using DynamicMaps.UI;
 using DynamicMaps.Utils;
 using EFT.UI;
 using EFT.UI.Map;
@@ -20,42 +20,76 @@ namespace DynamicMaps.Patches
 {
     internal class MenuLoadPatch : ModulePatch
     {
-        private static bool serverConfigLoaded = false;
+        private static bool _configLoaded;
+        private static bool _configRequestInProgress;
+
+        /// <summary>True once the server answered; until then the permission flags stay at their defaults.</summary>
+        internal static bool ServerConfigLoaded => _configLoaded;
 
         protected override MethodBase GetTargetMethod()
         {
-            // In SPT 5 the old Taxonomy.Create menu hook no longer exists.
-            // MainMenuShowOperation.Init is the current entry point for loading the main menu.
-            return AccessTools.Method(typeof(EFT.MainMenuShowOperation), "Init", Type.EmptyTypes)
-                ?? throw new MissingMethodException(typeof(EFT.MainMenuShowOperation).FullName, "Init()");
+            // 1.3.5.1 removed MainMenuShowOperation.Init(). Execute is the operation's entry point and
+            // returns the task that completes once the main menu (and the profile) is up.
+            return AccessTools.Method(typeof(EFT.MainMenuShowOperation), nameof(EFT.MainMenuShowOperation.Execute))
+                ?? throw new MissingMethodException(typeof(EFT.MainMenuShowOperation).FullName, "Execute");
         }
 
-        [PatchPrefix]
-        public static async void PatchPostfix()
+        [PatchPostfix]
+        public static void PatchPostfix()
+        {
+            // the watcher has to exist from the menu onwards, not only once the inventory is opened
+            Plugin.Instance?.EnsureWatcher();
+
+            EnsureServerConfigLoaded();
+        }
+
+        /// <summary>
+        /// Loads the server-side marker permissions once. The patch body itself is not async on purpose:
+        /// an async void patch returns before the request completes and its exceptions are unobservable.
+        /// A failed request resets the state, so the next main-menu load retries instead of leaving the
+        /// player without player/boss/scav markers for the whole session.
+        /// </summary>
+        private static void EnsureServerConfigLoaded()
+        {
+            if (_configLoaded || _configRequestInProgress)
+            {
+                return;
+            }
+
+            _configRequestInProgress = true;
+            _ = LoadServerConfigAsync();
+        }
+
+        private static async Task LoadServerConfigAsync()
         {
             try
             {
-                // the watcher has to exist from the menu onwards, not only once the inventory is opened
-                Plugin.Instance?.EnsureWatcher();
+                var config = await LoadFromServer();
 
-                if (serverConfigLoaded == false)
+                if (config is null)
                 {
-                    serverConfigLoaded = true;
-                    ModdedMapScreen.ServerConfig = await LoadFromServer() ?? new DmServerConfig();
-
-                    // The map UI can be created before the request finishes. Refresh it once
-                    // the server-side marker permissions are available.
-                    Plugin.Instance?.Map?.ReadConfig();
-
-                    Plugin.Log.LogInfo($"Loaded server config");
+                    // LoadFromServer already reported the failure; retry on the next menu load
+                    return;
                 }
-                else return;
+
+                ModdedMapScreen.ServerConfig = config;
+                _configLoaded = true;
+
+                // The map UI can be created before the request finishes, so re-apply the marker
+                // permissions that were read with the defaults in the meantime.
+                Plugin.Instance?.Map?.ReadConfig();
+
+                Plugin.Log.LogInfo("Loaded server config");
             }
             catch (Exception e)
             {
                 Plugin.Log.LogError($"Caught error while trying to load config");
                 Plugin.Log.LogError($"{e.Message}");
                 Plugin.Log.LogError($"{e.StackTrace}");
+            }
+            finally
+            {
+                _configRequestInProgress = false;
             }
         }
         private static async Task<DmServerConfig> LoadFromServer()

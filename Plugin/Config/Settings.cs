@@ -12,6 +12,74 @@ namespace DynamicMaps.Config
     {
         private static readonly List<ConfigEntryBase> ConfigEntries = [];
 
+        private static ConfigFile _config;
+        private static bool _dirty;
+
+        /// <summary>
+        /// Non-zero while the mod writes to the config itself. The zoom level is written back on every
+        /// zoom step, and without this the global SettingChanged handler ran a full ReadConfig - which
+        /// rebuilds every marker provider and refreshes all markers - on each wheel tick, while BepInEx
+        /// also wrote the .cfg to disk.
+        /// </summary>
+        internal static int SuppressChangeEvents;
+
+        /// <summary>
+        /// Writes a setting of the mod's own accord: no SettingChanged consumers, no disk write.
+        /// Call <see cref="SaveIfDirty"/> once the interaction is over.
+        /// </summary>
+        internal static void SetValueSilently<T>(ConfigEntry<T> entry, T value)
+        {
+            if (entry is null || EqualityComparer<T>.Default.Equals(entry.Value, value))
+            {
+                return;
+            }
+
+            var file = _config;
+            var previousSaveOnSet = file is not null && file.SaveOnConfigSet;
+
+            SuppressChangeEvents++;
+            if (file is not null)
+            {
+                file.SaveOnConfigSet = false;
+            }
+
+            try
+            {
+                entry.Value = value;
+            }
+            finally
+            {
+                SuppressChangeEvents--;
+
+                if (file is not null)
+                {
+                    file.SaveOnConfigSet = previousSaveOnSet;
+                }
+            }
+
+            _dirty = true;
+        }
+
+        /// <summary>Flushes the values the mod changed itself to the .cfg.</summary>
+        public static void SaveIfDirty()
+        {
+            if (!_dirty || _config is null)
+            {
+                return;
+            }
+
+            _dirty = false;
+
+            try
+            {
+                _config.Save();
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"DynamicMaps could not save the config: {e.Message}");
+            }
+        }
+
         #region General
 
         private const string GeneralTitle = "1. General";
@@ -144,7 +212,9 @@ namespace DynamicMaps.Config
 
         public static void Init(ConfigFile config)
         {
+            _config = config;
             KeyboardShortcut.RegisterConfigConverter();
+            ColorConverter.RegisterConfigConverter();
 
             #region General
 
@@ -739,7 +809,7 @@ namespace DynamicMaps.Config
                 "Mini map zoom",
                 0.33f,
                 new ConfigDescription(
-                    "What zoom level should be used for the mini map. (0 is fully zoomed out, and 15 is fully zoomed in)",
+                    "What zoom level should be used for the mini map. (0 is fully zoomed out, 1 is fully zoomed in)",
                     new AcceptableValueRange<float>(0f, 1f),
                     new ConfigurationManagerAttributes { })));
 

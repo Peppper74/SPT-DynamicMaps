@@ -26,27 +26,13 @@ namespace DrakiaXYZ.VersionChecker
             int buildVersion = DynamicMaps.Plugin.TarkovVersion;
             if (currentVersion != buildVersion)
             {
-                string errorMessage = $"ERROR: This version of DynamicMaps was built for Tarkov {buildVersion}, but you are running {currentVersion}. Please download the correct plugin version.";
-                Logger.LogError(errorMessage);
-                IL2CPPChainloader.Instance.DependencyErrors.Add(errorMessage);
-
-                if (Config != null)
-                {
-                    // TypeofThis results in a bogus config entry in the BepInEx config file for the plugin, but it shouldn't hurt anything
-                    // We leave the "section" parameter empty so there's no section header drawn
-                    Config.Bind("", "TarkovVersion", "", new ConfigDescription(
-                        errorMessage, null, new ConfigurationManagerAttributes
-                        {
-                            CustomDrawer = ErrorLabelDrawer,
-                            ReadOnly = true,
-                            HideDefaultButton = true,
-                            HideSettingName = true,
-                            Category = null
-                        }
-                    ));
-                }
-
-                return false;
+                // A mismatch used to disable the whole plugin, so a game update looked like "the mod
+                // stopped working" with no other symptom. Patches are enabled individually now, so the
+                // mod is allowed to try: anything whose signature moved costs one feature and one error
+                // line instead of everything at once.
+                Logger.LogWarning($"DynamicMaps was built for Tarkov {buildVersion}, but the running build is "
+                                  + $"{currentVersion}. Continuing anyway - check the log for patches that could "
+                                  + "not be enabled.");
             }
 
             return true;

@@ -27,7 +27,7 @@ namespace DynamicMaps
     [BepInDependency("com.fika.headless", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
-        public const int TarkovVersion = 47965;
+        public const int TarkovVersion = 48982;
         public static Plugin Instance;
         public new static ManualLogSource Log => ((BasePlugin)Instance).Log;
         public static string Path = System.IO.Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
@@ -65,24 +65,52 @@ namespace DynamicMaps
             ExternalModSupport.ModDetection.CheckforMods();
 
             Settings.Init(Config);
-            Config.SettingChanged += (x, y) => Map?.ReadConfig();
+            Config.SettingChanged += (x, y) =>
+            {
+                // the mod writes the zoom level itself on every zoom step; reacting to that with a full
+                // ReadConfig (provider rebuild + marker refresh) made zooming needlessly expensive
+                if (Settings.SuppressChangeEvents > 0)
+                {
+                    return;
+                }
+
+                Map?.ReadConfig();
+            };
 
             // Logger.LogWarning("TEST BUILD OF DYNAMIC MAPS, NO SUPPORT OFFERED.");
             
-            // patches
-            new BattleUIScreenShowPatch().Enable();
-            new CommonUIAwakePatch().Enable();
-            new MapScreenShowPatch().Enable();
-            new MapScreenClosePatch().Enable();
-            new GameStartedPatch().Enable();
-            new GameWorldUnregisterPlayerPatch().Enable();
-            new LootItemInitPatch().Enable();
-            new GameWorldDestroyLootPatch().Enable();
-            new AirdropBoxOnBoxLandPatch().Enable();
-            new PlayerOnDeadPatch().Enable();
-            new PlayerInventoryThrowItemPatch().Enable();
-            new ShowViewButtonPatch().Enable();
-            new MenuLoadPatch().Enable();
+            // patches - each one is enabled independently: a patch whose target no longer exists used to
+            // abort Load(), which silently disabled the whole mod (no map, no markers, no server config)
+            EnablePatch(new BattleUIScreenShowPatch());
+            EnablePatch(new CommonUIAwakePatch());
+            EnablePatch(new MapScreenShowPatch());
+            EnablePatch(new MapScreenClosePatch());
+            EnablePatch(new GameStartedPatch());
+            EnablePatch(new GameWorldUnregisterPlayerPatch());
+            EnablePatch(new LootItemInitPatch());
+            EnablePatch(new GameWorldDestroyLootPatch());
+            EnablePatch(new AirdropBoxOnBoxLandPatch());
+            EnablePatch(new PlayerOnDeadPatch());
+            EnablePatch(new PlayerInventoryThrowItemPatch());
+            EnablePatch(new ShowViewButtonPatch());
+            EnablePatch(new MenuLoadPatch());
+        }
+
+        /// <summary>
+        /// Enables one patch and keeps a failure local to it. The patches are independent by design, so a
+        /// changed game signature must cost one feature and one log line, not the entire plugin.
+        /// </summary>
+        private void EnablePatch(SPTushonka.Reflection.Patching.ModulePatch patch)
+        {
+            try
+            {
+                patch.Enable();
+            }
+            catch (Exception e)
+            {
+                Log.LogError($"DynamicMaps: patch {patch.GetType().Name} could not be enabled; its feature is off");
+                Log.LogError($"  {e.Message}");
+            }
         }
 
         /// <summary>
@@ -145,6 +173,13 @@ namespace DynamicMaps
 
             if (Map is null)
             {
+                // Check the vanilla UI the mod builds its controls from before touching anything: if it
+                // changed, stay on the vanilla map screen instead of failing halfway through Awake.
+                if (!ModdedMapScreen.ValidatePrefabs(out _))
+                {
+                    return;
+                }
+
                 Log.LogInfo("Trying to attach to MapScreen");
 
                 try

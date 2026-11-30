@@ -18,7 +18,8 @@ public static class RenderDiagnostics
 
     public static void RequestCapture(string reason)
     {
-        if (_captures >= MaxCaptures || _pendingCapturePath != null)
+        // off by default - see Diagnostics.cs
+        if (!Diagnostics.Enabled || _captures >= MaxCaptures || _pendingCapturePath != null)
         {
             return;
         }
@@ -38,7 +39,7 @@ public static class RenderDiagnostics
     /// </summary>
     public static void ProcessPendingCapture()
     {
-        if (_pendingCapturePath == null || Time.realtimeSinceStartup < _pendingCaptureTime)
+        if (!Diagnostics.Enabled || _pendingCapturePath == null || Time.realtimeSinceStartup < _pendingCaptureTime)
         {
             return;
         }

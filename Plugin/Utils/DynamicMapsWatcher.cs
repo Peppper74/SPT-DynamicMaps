@@ -25,6 +25,7 @@ namespace DynamicMaps.UI
         private int _errorCount;
         private float _nextErrorLogTime;
         private int _checks;
+        private int _lastGameWorldInstanceId;
         private bool _loggedPeekAttached;
 
         private void Awake()
@@ -62,6 +63,17 @@ namespace DynamicMaps.UI
             }
 
             _checks++;
+
+            // A new GameWorld means a new raid. The end-of-raid cleanup is hooked on
+            // GameWorld.OnDispose, which does not always run between two raids on the same
+            // location, so the previous raid's markers stayed on the map.
+            var gameWorld = Singleton<GameWorld>.Instance;
+            var gameWorldId = gameWorld != null ? gameWorld.GetInstanceID() : 0;
+            if (gameWorldId != _lastGameWorldInstanceId)
+            {
+                _lastGameWorldInstanceId = gameWorldId;
+                plugin.Map?.ResetRaidState();
+            }
 
             // markers that follow live game state (corpse loot) are refreshed once per second
             plugin.Map?.TickDynamicMarkers();
@@ -107,7 +119,7 @@ namespace DynamicMaps.UI
 
         private void LogDiagnostics(Plugin plugin, EftBattleUIScreen[] allBattleUis, EftBattleUIScreen activeBattleUi)
         {
-            if (_checks > DiagnosticChecks)
+            if (!Diagnostics.Enabled || _checks > DiagnosticChecks)
             {
                 return;
             }
