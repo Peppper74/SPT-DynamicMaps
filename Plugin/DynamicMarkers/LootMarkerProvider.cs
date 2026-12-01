@@ -255,13 +255,11 @@ namespace DynamicMaps.DynamicMarkers
             var itemType = ItemViewFactory.GetItemType(Il2CppType.From(item.Item.GetType()));
             var itemSprite = staticIcons.ItemTypeSprites.GetValueOrDefault(itemType);
 
-            // Custom icons are white silhouettes so the marker colour tints them cleanly, exactly like the
-            // game's own type icons: white x LootItemColor = the configured colour, fully saturated.
-            Sprite customSprite = TextureUtils.TryGetOrLoadCachedSprite($"Markers/Custom/{item.TemplateId}.png");
-            customSprite ??= TextureUtils.TryGetOrLoadCachedSprite($"Markers/Custom/{itemType}.png");
-            customSprite ??= TextureUtils.TryGetOrLoadCachedSprite("Markers/Custom/wishlist.png");
+            // The wishlist star sits in the regular Markers folder and behaves like every other marker:
+            // same size, tinted by LootItemColor, no outline.
+            Sprite markerSprite = TextureUtils.TryGetOrLoadCachedSprite("Markers/wishlist.png");
 
-            itemSprite = customSprite ?? itemSprite;
+            itemSprite = markerSprite ?? itemSprite;
 
             if (itemSprite == null)
             {
@@ -284,30 +282,13 @@ namespace DynamicMaps.DynamicMarkers
             var markerDef = new MapMarkerDef
             {
                 Category = "Loot",
-                // Custom icons carry their own colours now, so they must not be multiplied by
-                // LootItemColor: white leaves the picture untouched, while a tint would collapse it
-                // into a single hue. Icons taken from the game stay white silhouettes and get tinted.
-                Color = customSprite != null ? Color.white : Settings.LootItemColor.Value,
+                Color = Settings.LootItemColor.Value,
                 Sprite = itemSprite,
                 Position = MathUtils.ConvertToMapPosition(transform),
                 Text = item.Item.TemplateId.LocalizedName()
             };
             
             var marker = _lastMapView.AddMapMarker(markerDef);
-
-            if (customSprite != null)
-            {
-                // Loot is drawn a bit smaller than the rest so several stacks stay readable, and gets the
-                // same black outline the other custom markers have.
-                marker.Size = new Vector2(20f, 20f);
-
-                if (marker.Image.gameObject.GetComponent<Outline>() == null)
-                {
-                    var outline = marker.Image.gameObject.AddComponent<Outline>();
-                    outline.effectColor = Color.black;
-                    outline.effectDistance = new Vector2(1.2f, -1.2f);
-                }
-            }
 
             _lootMarkers[item] = marker;
         }

@@ -28,11 +28,11 @@ Port of DynamicMaps 1.2.1 to SPT 5.0 (BepInEx 6 / IL2CPP, .NET 10) and EFT 1.3.5
 
 ### Look
 
-- Wishlisted loot is drawn with a star marker (`Markers/Custom/wishlist.png`) with a black outline at
-  20×20.
-- Floor indicator uses an arrow (`Markers/Custom/level_arrow.png`): up for above, flipped for below,
-  on every marker category.
-- Custom icons are white silhouettes tinted by the marker colour; the old type icons stay tinted too.
+- Wishlisted loot is drawn with a white star (`Markers/wishlist.png`) tinted by the marker colour, at the
+  same 30×30 as every other marker, with no outline.
+- Floor indicator uses an arrow (`Markers/level_arrow.png`): up for above, flipped for below, on every
+  marker category, tinted like the marker itself.
+- Custom per-item icons are gone: the wishlist star behaves like a stock marker.
 - Loot markers on other floors are drawn at 80% opacity instead of 55%.
 
 ### Mini-map

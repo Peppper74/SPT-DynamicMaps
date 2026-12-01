@@ -62,19 +62,14 @@ One SVG unit equals one world metre, so `--px-per-meter` is literally the resvg 
 Needs [resvg](https://github.com/linebender/resvg/releases). Every layer now ships at 2 px/m, up from
 1.3–1.5 px/m for the big maps (Labs and Labyrinth were already denser at 4.9 and 12.2).
 
-## Custom loot icons
+## Marker icons
 
-Drop a PNG into `BepInEx/plugins/mpstark-dynamicmaps/Markers/Custom/`, named either by template id
-(`6a31824878450ec91c0ea1ae.png`) or by item type (`Info.png`). Lookup order: template → type →
-`wishlist.png` → game icon → dot.
+Wishlisted loot uses `Markers/wishlist.png`, the above/below hint uses `Markers/level_arrow.png`. Both
+live in the regular `Markers/` folder and behave like the stock markers: 30×30, tinted by
+`Loot marker color`, no outline.
 
-Icons are white silhouettes with transparency: the marker colour (`Loot marker color` in the config)
-is multiplied over them, so a coloured picture loses everything outside the red channel.
-
-Shipped defaults:
-
-- `wishlist.png` — marker for wishlisted loot
-- `level_arrow.png` — above/below indicator, shown on every marker that is on another floor
+Icons have to be white silhouettes with transparency — the marker colour is multiplied over them, so a
+coloured picture would collapse into a single hue.
 
 ## Repository layout
 
