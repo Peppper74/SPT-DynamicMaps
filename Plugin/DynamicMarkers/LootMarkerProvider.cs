@@ -284,7 +284,10 @@ namespace DynamicMaps.DynamicMarkers
             var markerDef = new MapMarkerDef
             {
                 Category = "Loot",
-                Color = Settings.LootItemColor.Value,
+                // Custom icons carry their own colours now, so they must not be multiplied by
+                // LootItemColor: white leaves the picture untouched, while a tint would collapse it
+                // into a single hue. Icons taken from the game stay white silhouettes and get tinted.
+                Color = customSprite != null ? Color.white : Settings.LootItemColor.Value,
                 Sprite = itemSprite,
                 Position = MathUtils.ConvertToMapPosition(transform),
                 Text = item.Item.TemplateId.LocalizedName()

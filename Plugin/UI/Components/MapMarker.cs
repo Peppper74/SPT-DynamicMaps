@@ -332,8 +332,9 @@ namespace DynamicMaps.UI.Components
             {
                 _levelArrowImage.sprite = arrow;
                 _levelArrowImage.enabled = true;
-                // the arrow is a white silhouette too, so it takes the marker's colour like the icon does
-                _levelArrowImage.color = new Color(Color.r, Color.g, Color.b, 0.95f);
+                // the arrow is a coloured picture now, so it keeps its own palette instead of
+                // being multiplied by the marker colour
+                _levelArrowImage.color = new Color(1f, 1f, 1f, 0.95f);
                 _levelArrowRect.localRotation = above ? Quaternion.identity : Quaternion.Euler(0f, 0f, 180f);
                 _levelIndicator.text = string.Empty;
             }
