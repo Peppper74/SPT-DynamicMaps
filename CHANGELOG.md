@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.3-spt5 — 2026-12-01
+
+### Fixed
+
+- The first peek/mini-map of a raid no longer shows a dark square. `BeginMiniMap` entered the mini
+  mode before `MapScreen.Show()`, while the map view was still inactive; a frame that had not been
+  laid out yet left a deferred request that `LateUpdate` could never retry on an inactive object, so
+  the map kept the full-screen zoom inside the 275×275 frame. The mini limits are applied after
+  `Show()` now, which also overrides the main-map zoom a freshly loaded map applies.
+
+### Changed
+
+- The diagnostic build no longer takes screenshots: `Texture2D.ReadPixels` ran outside the drawing
+  frame and crashed the game natively (0xC0000005, `UnityPlayer.dll+0xE47876`). The render dump is
+  text only, and `Diagnostics.Enabled` is switched by dropping a `diag.on` file next to the dll.
+
 ## 1.2.2-spt5 — 2026-12-01
 
 ### Fixed
