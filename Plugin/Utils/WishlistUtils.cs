@@ -17,6 +17,7 @@ public static class WishlistUtils
     private const float CacheSeconds = 2f;
 
     private static Dictionary<string, EWishlistGroup> _cachedIndex;
+    private static Dictionary<string, EWishlistGroup> _pmcFallback;
     private static float _cachedAt;
     private static string _lastSource = "none";
 
@@ -37,6 +38,26 @@ public static class WishlistUtils
     }
 
     public static Dictionary<string, EWishlistGroup> BuildIndex()
+    {
+        var index = ReadProfileWishlist();
+
+        if (index.Count > 0)
+        {
+            // remember what the PMC profile had: a scav raid carries its own, empty wishlist
+            _pmcFallback = new Dictionary<string, EWishlistGroup>(index, StringComparer.OrdinalIgnoreCase);
+            return index;
+        }
+
+        if (_pmcFallback is { Count: > 0 })
+        {
+            _lastSource = "pmc-cache";
+            return new Dictionary<string, EWishlistGroup>(_pmcFallback, StringComparer.OrdinalIgnoreCase);
+        }
+
+        return index;
+    }
+
+    private static Dictionary<string, EWishlistGroup> ReadProfileWishlist()
     {
         var index = new Dictionary<string, EWishlistGroup>(StringComparer.OrdinalIgnoreCase);
         _lastSource = "per-item";
@@ -98,8 +119,19 @@ public static class WishlistUtils
     {
         group = default;
 
+        if (string.IsNullOrEmpty(templateId))
+        {
+            return false;
+        }
+
+        // in a scav raid the profile wishlist is empty, so ask the index (which falls back to the PMC one)
+        if (GetIndex().TryGetValue(templateId, out group))
+        {
+            return true;
+        }
+
         var wishlistManager = GameUtils.PlayerProfile?.WishlistManager;
-        if (wishlistManager == null || string.IsNullOrEmpty(templateId))
+        if (wishlistManager == null)
         {
             return false;
         }

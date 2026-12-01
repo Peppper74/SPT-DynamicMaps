@@ -326,8 +326,9 @@ namespace DynamicMaps.Utils
 
         public static int? GetIntelLevel()
         {
-            return PlayerProfile.Hideout.Areas
-                .SingleOrDefault(a => a.AreaType == EAreaType.IntelligenceCenter)?.Level;
+            // a scav profile has no hideout at all; treat that as "no gate" instead of throwing
+            return PlayerProfile?.Hideout?.Areas
+                ?.SingleOrDefault(a => a.AreaType == EAreaType.IntelligenceCenter)?.Level;
         }
 
         public static MongoID[] GetWishListItems()
