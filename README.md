@@ -45,6 +45,23 @@ While the game is running it locks the plugin dll, so use:
 dotnet build Plugin/DynamicMaps.csproj -c Release -p:SkipDeploy=true
 ```
 
+## Map images
+
+Layers ship as PNG because the game cannot parse SVG at runtime: the IL2CPP build exposes
+`Unity.VectorGraphics.VectorUtils` but not `SVGParser.ImportSVG`, so the original in-game SVG
+loader cannot be restored. The SVGs are kept next to their PNGs as the source of truth and
+`tools/bake-maps.py` re-renders them at any density:
+
+```
+python tools/bake-maps.py --dry-run            # what changes at 2 px/m
+python tools/bake-maps.py --px-per-meter 2     # re-render every layer
+python tools/bake-maps.py --only woods,streets --px-per-meter 3
+```
+
+One SVG unit equals one world metre, so `--px-per-meter` is literally the resvg zoom factor.
+Needs [resvg](https://github.com/linebender/resvg/releases). Every layer now ships at 2 px/m, up from
+1.3–1.5 px/m for the big maps (Labs and Labyrinth were already denser at 4.9 and 12.2).
+
 ## Custom loot icons
 
 Drop a PNG into `BepInEx/plugins/mpstark-dynamicmaps/Markers/Custom/`, named either by template id
