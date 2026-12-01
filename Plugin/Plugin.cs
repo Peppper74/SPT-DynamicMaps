@@ -32,6 +32,22 @@ namespace DynamicMaps
         public new static ManualLogSource Log => ((BasePlugin)Instance).Log;
         public static string Path = System.IO.Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 
+        /// <summary>
+        /// Logs once per start when a marker icon the mod expects is not on disk: a missing star looks
+        /// exactly like "wishlist markers disappeared", so say it out loud instead of failing quietly.
+        /// </summary>
+        private static void VerifyMarkerIcons()
+        {
+            foreach (var icon in new[] { "Markers/wishlist.png", "Markers/level_arrow.png" })
+            {
+                var absolute = System.IO.Path.Combine(Path, icon);
+                if (!System.IO.File.Exists(absolute))
+                {
+                    Log.LogWarning($"DynamicMaps: marker icon missing: {absolute}");
+                }
+            }
+        }
+
         public ModdedMapScreen Map;
         private bool _watcherCreated;
 
@@ -65,6 +81,7 @@ namespace DynamicMaps
             ExternalModSupport.ModDetection.CheckforMods();
 
             Settings.Init(Config);
+            VerifyMarkerIcons();
             Config.SettingChanged += (x, y) =>
             {
                 // the mod writes the zoom level itself on every zoom step; reacting to that with a full
