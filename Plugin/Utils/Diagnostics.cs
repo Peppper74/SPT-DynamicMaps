@@ -8,7 +8,9 @@ namespace DynamicMaps.Utils
     /// </summary>
     internal static class Diagnostics
     {
-        // not const: a const false would make every gated block unreachable at compile time
-        internal static readonly bool Enabled = false;
+        // checked lazily against a file next to the dll, so a build that renders nothing can be
+        // diagnosed without recompiling: drop "diag.on" into the plugin folder and reopen the map
+        internal static bool Enabled =>
+            System.IO.File.Exists(System.IO.Path.Combine(Plugin.Path, "diag.on"));
     }
 }

@@ -281,8 +281,6 @@ namespace DynamicMaps.UI
 
         private void Update()
         {
-            RenderDiagnostics.ProcessPendingCapture();
-
             // because we have a scroll rect, it seems to eat OnScroll via IScrollHandler
             var scroll = Input.GetAxis("Mouse ScrollWheel");
             if (scroll != 0f)
@@ -463,7 +461,6 @@ namespace DynamicMaps.UI
                     }
                 }
 
-                RenderDiagnostics.RequestCapture(reason.Replace(' ', '-'));
             }
             catch (Exception e)
             {

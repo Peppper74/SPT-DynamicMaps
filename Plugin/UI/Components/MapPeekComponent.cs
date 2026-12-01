@@ -172,7 +172,6 @@ namespace DynamicMaps.UI.Components
             if (ShowingMiniMap) return;
             
             ShowingMiniMap = true;
-            MapScreen.MapView.EnterMiniMapMode(RectTransform);
             
             // just in case something else is attached and tries to be in front
             transform.SetAsLastSibling();
@@ -180,6 +179,13 @@ namespace DynamicMaps.UI.Components
             MapScreen.UseOverlayCanvasSorting();
             MapScreen.transform.SetParent(RectTransform);
             MapScreen.Show(playAnimation);
+
+            // Only now the map view is active and laid out: entering the mini mode earlier left a
+            // deferred request that could never be retried while the view was inactive, so the first
+            // peek of a raid kept the full-screen zoom and drew a dark square. Applying the limits
+            // after Show() also overrides the main-map zoom the freshly loaded map just applied.
+            MapScreen.MapView.EnterMiniMapMode(RectTransform);
+            
             MapScreen.DumpRenderState("mini-map");
         }
 
