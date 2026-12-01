@@ -42,6 +42,7 @@ namespace DynamicMaps.UI.Components
         // Zoom limits are derived from the mask the map is drawn into. The mini-map reuses the same map
         // view inside a 275 px frame, so the full-screen limits made every mini zoom value behave as "max".
         private RectTransform _miniMaskTransform;
+        private RectTransform _pendingMiniMask;
         private float _mainZoomMin;
         private float _mainZoomMax;
         private bool _miniLimitsActive;
@@ -242,6 +243,14 @@ namespace DynamicMaps.UI.Components
             RectTransform.localRotation = Quaternion.Euler(0, 0, CoordinateRotation);
 
             // set min/max zoom based on parent's rect transform
+            // a stale mini-map mode with no laid-out frame would otherwise apply a mini zoom to the full screen
+            if (IsMiniMapActive && (_miniMaskTransform == null
+                                    || _miniMaskTransform.sizeDelta.x <= 0f
+                                    || _miniMaskTransform.sizeDelta.y <= 0f))
+            {
+                IsMiniMapActive = false;
+            }
+
             SetMinMaxZoom(maskTransform);
 
             // the map can be loaded while the mini-map is already up; that frame is much smaller, so the
@@ -413,8 +422,24 @@ namespace DynamicMaps.UI.Components
         {
             // set zoom min and max based on size of map and size of mask
             var mapSize = RectTransform.sizeDelta;
-            ZoomMin = Mathf.Min(parentTransform.sizeDelta.x / mapSize.x, parentTransform.sizeDelta.y / mapSize.y) / _zoomMinScaler;
-            ZoomMax = _zoomMaxScaler * ZoomMin;
+            if (mapSize.x <= 0f || mapSize.y <= 0f)
+            {
+                return;
+            }
+
+            var parentReady = parentTransform != null && parentTransform.sizeDelta.x > 0f && parentTransform.sizeDelta.y > 0f;
+            if (parentReady)
+            {
+                ZoomMin = Mathf.Min(parentTransform.sizeDelta.x / mapSize.x, parentTransform.sizeDelta.y / mapSize.y) / _zoomMinScaler;
+                ZoomMax = _zoomMaxScaler * ZoomMin;
+            }
+            else if (ZoomMin <= 0f || ZoomMax <= 0f)
+            {
+                // the mask has no layout yet; a zero range would collapse the map to a zero scale
+                ZoomMin = 1f / _zoomMaxScaler;
+                ZoomMax = 1f;
+                Plugin.Log.LogWarning("DynamicMaps: mask is not laid out yet, using a fallback zoom range");
+            }
 
             // this will set everything up for initial zoom - mini comes from the settings on load, main needs to be minimum so the user can change it
             ZoomMain = ZoomMin;
@@ -476,7 +501,16 @@ namespace DynamicMaps.UI.Components
                 return;
             }
 
-            if (!_miniLimitsActive)
+            // The peek frame is often still 0x0 on the frame it gets created. Computing limits from it
+            // yields ZoomMin = 0, and ApplyZoom then clamps the whole map to a zero scale - the map
+            // disappears while the markers (which counter-scale by 1/zoom) stay visible. Wait a frame.
+            if (miniMask.sizeDelta.x <= 0f || miniMask.sizeDelta.y <= 0f)
+            {
+                _pendingMiniMask = miniMask;
+                return;
+            }
+
+            if (!_miniLimitsActive && ZoomMin > 0f && ZoomMax > 0f)
             {
                 _mainZoomMin = ZoomMin;
                 _mainZoomMax = ZoomMax;
@@ -484,26 +518,57 @@ namespace DynamicMaps.UI.Components
             }
 
             _miniMaskTransform = miniMask;
+            _pendingMiniMask = null;
             ApplyMiniMapLimits(miniMask);
 
             IsMiniMapActive = true;
             ApplyZoom(ZoomMini, 0f);
         }
 
-        public void ExitMiniMapMode()
+        private void LateUpdate()
         {
-            IsMiniMapActive = false;
-
-            if (!_miniLimitsActive)
+            if (_pendingMiniMask is null)
             {
-                ApplyZoom(ZoomMain, 0f);
                 return;
             }
 
-            _miniLimitsActive = false;
-            ZoomMin = _mainZoomMin;
-            ZoomMax = _mainZoomMax;
-            ZoomMain = Mathf.Clamp(ZoomMain, ZoomMin, ZoomMax);
+            if (_pendingMiniMask.sizeDelta.x <= 0f || _pendingMiniMask.sizeDelta.y <= 0f)
+            {
+                return;
+            }
+
+            var mask = _pendingMiniMask;
+            _pendingMiniMask = null;
+            EnterMiniMapMode(mask);
+        }
+
+        public void ExitMiniMapMode()
+        {
+            IsMiniMapActive = false;
+            _pendingMiniMask = null;
+
+            if (_miniLimitsActive)
+            {
+                _miniLimitsActive = false;
+
+                if (_mainZoomMin > 0f && _mainZoomMax > 0f)
+                {
+                    ZoomMin = _mainZoomMin;
+                    ZoomMax = _mainZoomMax;
+                }
+                else
+                {
+                    // the saved limits were captured while the mini frame had no size; rebuild them
+                    SetMinMaxZoom(_maskTransform);
+                }
+            }
+
+            if (ZoomMin <= 0f || ZoomMax <= 0f)
+            {
+                SetMinMaxZoom(_maskTransform);
+            }
+
+            ZoomMain = Mathf.Clamp(ZoomMain <= 0f ? ZoomMin : ZoomMain, ZoomMin, ZoomMax);
 
             ApplyZoom(ZoomMain, 0f);
         }
@@ -515,6 +580,7 @@ namespace DynamicMaps.UI.Components
         public void ResetMiniMapLimits()
         {
             IsMiniMapActive = false;
+            _pendingMiniMask = null;
 
             if (!_miniLimitsActive)
             {
@@ -522,15 +588,27 @@ namespace DynamicMaps.UI.Components
             }
 
             _miniLimitsActive = false;
-            ZoomMin = _mainZoomMin;
-            ZoomMax = _mainZoomMax;
-            ZoomMain = Mathf.Clamp(ZoomMain, ZoomMin, ZoomMax);
+
+            // no zoom application here: this runs at raid end, when the view is already being torn down
+            if (_mainZoomMin > 0f && _mainZoomMax > 0f)
+            {
+                ZoomMin = _mainZoomMin;
+                ZoomMax = _mainZoomMax;
+            }
+
+            ZoomMain = Mathf.Clamp(ZoomMain <= 0f ? ZoomMin : ZoomMain, ZoomMin, ZoomMax);
         }
 
         private void ApplyMiniMapLimits(RectTransform miniMask)
         {
             var mapSize = RectTransform.sizeDelta;
             if (miniMask == null || mapSize.x <= 0f || mapSize.y <= 0f)
+            {
+                return;
+            }
+
+            // a frame that is not laid out yet reports 0x0, and 0 is a destructive answer here
+            if (miniMask.sizeDelta.x <= 0f || miniMask.sizeDelta.y <= 0f)
             {
                 return;
             }
@@ -542,6 +620,14 @@ namespace DynamicMaps.UI.Components
         
         private void ApplyZoom(float zoom, float tweenTime)
         {
+            // never let a degenerate range collapse the map: a zero scale is invisible and the markers,
+            // which counter-scale by 1/zoom, keep floating on an empty screen
+            if (ZoomMin <= 0f || ZoomMax <= 0f)
+            {
+                Plugin.Log.LogWarning($"DynamicMaps: skipped zoom {zoom:F3}, limits are [{ZoomMin:F3}, {ZoomMax:F3}]");
+                return;
+            }
+
             zoom = Mathf.Clamp(zoom, ZoomMin, ZoomMax);
     
             RectTransform.DOScale(zoom * Vector3.one, tweenTime);
