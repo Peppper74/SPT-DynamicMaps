@@ -322,8 +322,9 @@ namespace DynamicMaps.UI.Components
                 UIUtils.TrySetTMPOutline(_levelIndicator);
             }
 
-            // Scales with the marker: 30 px icon -> 22 px gap, 20 px icon -> 15 px.
-            float indicatorOffset = _size.y * 0.73f;
+            // Scales with the marker: 30 px icon -> 19 px gap, 20 px icon -> 12 px. Both sprites carry
+            // transparent margins (the chevron fills 76 of 128 px), so the visible gap is a couple of pixels.
+            float indicatorOffset = _size.y * 0.62f;
             _levelIndicator.GetRectTransform().anchoredPosition = new Vector2(0f, above ? indicatorOffset : -indicatorOffset);
             _levelArrowRect.sizeDelta = new Vector2(_size.y * 0.62f, _size.y * 0.62f);
 
