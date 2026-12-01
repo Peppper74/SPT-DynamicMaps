@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.2-spt5 — 2026-12-01
+
+### Fixed
+
+- Mini map no longer collapses the map. Entering peek mode before its frame was laid out produced a
+  zero zoom range, that range was stored as the main view limits, and the map was clamped to a zero
+  scale — invisible, while the markers floated on an empty screen. Zero ranges are rejected now and
+  the limits are re-derived from the full screen mask.
+- Wishlist markers work in a scav raid. The scav profile carries its own empty wishlist and no
+  hideout, so nothing matched and the intel centre lookup threw. The last non-empty (PMC) wishlist is
+  remembered and reused, and the intel lookup tolerates a missing hideout.
+
+### Changed
+
+- The wishlist star and the floor arrow are ordinary markers now: `Markers/wishlist.png` and
+  `Markers/level_arrow.png`, 30×30, tinted by `Loot marker color`, no outline. `Markers/Custom/` is gone.
+- The floor arrow sits closer to the marker.
+- A marker icon missing on disk is reported in the log at startup.
+
 ## 1.2.1-spt5 — 2026-11-30
 
 Port of DynamicMaps 1.2.1 to SPT 5.0 (BepInEx 6 / IL2CPP, .NET 10) and EFT 1.3.5.1 (build 48982).
